@@ -1,0 +1,11 @@
+# Neon (Xbox 360 Blades dashboard light synth) - ReXGlue project manifest.
+
+[project]
+name = "neon"
+sdk_version = "0.10.0"
+game_root = "../Private/Neon"
+
+[entrypoint]
+file_path = "../Private/Neon/dash.xex"
+out_directory_path = "generated/default"
+includes = ["neon_config.toml"]

@@ -1,0 +1,78 @@
+Lightsynth Collection - licences, third-party notices and source
+=================================================================
+
+OUR CODE
+--------
+The launcher (LightsynthCollection.exe), psychedelia.exe, colourspace.exe, vlm.exe and the tools are this project's
+own code, under the MIT No Attribution licence (LICENSE.txt in this folder: anyone may use it, no conditions).
+Trip-A-Tron (Trip-A-Tron\) and Neon (Neon\) are this project's forks of our earlier projects, each with its own
+notices in its folder's licenses\.
+
+The programs contain or load the third-party software below. vlm.exe links Virtual Jaguar (GPL-3) into itself, so
+vlm.exe as a whole is distributed under the GPL version 3. The two emulator cores (vice_x64_libretro.dll,
+atari800_libretro.dll) are GPL-2 programs of their own, loaded by psychedelia.exe and colourspace.exe.
+
+SOURCE
+------
+Everything is in this project's repository (https://github.com/jedeyesniv-art/Lightsynth-Collection):
+
+  src\, tools\, res\              our programs
+  third_party\virtualjaguar\      Virtual Jaguar (GPL-3) with our changes (its LLAMASOFT-NOTES.txt lists them)
+  tools\build_cores.sh            builds the two cores, unmodified, from these upstream commits:
+                                    VICE (libretro)     https://github.com/libretro/vice-libretro at 76cde0b
+                                    Atari800 (libretro) https://github.com/libretro/libretro-atari800 at 4e7fbc7
+                                  (with the MinGW-w64 GCC toolchain, linked statically: see 7 below)
+  SDL 3.4.16 and miniaudio 0.11.21 are used unmodified.
+
+If you received the cores from us and can't reach those links, ask us through the repository and we will send the
+complete source of the version we built.
+
+THIRD-PARTY SOFTWARE
+--------------------
+1. SDL 3.4.16 (Simple DirectMedia Layer) - https://libsdl.org - zlib licence (SDL-zlib.txt).
+   Linked into every one of our programs.
+
+2. miniaudio 0.11.21 by David Reid - https://github.com/mackron/miniaudio - public domain (Unlicense) or MIT No
+   Attribution, at your choice (miniaudio.txt). Listening to the PC's sound; in the launcher, psychedelia.exe,
+   colourspace.exe and vlm.exe.
+
+3. Virtual Jaguar (libretro/virtualjaguar-libretro) - https://github.com/libretro/virtualjaguar-libretro - GNU
+   General Public License version 3 (VIRTUAL-JAGUAR-GPL-3.txt). Linked into vlm.exe, with our changes. It includes:
+   - libretro-common and libretro.h - The RetroArch team - MIT licence (the notice is in the source files)
+   - libchdr - Romain Tisserand - BSD 3-Clause (libchdr-LICENSE.txt), with
+     zstd 1.5.7 (Meta Platforms - BSD), miniz 3.1 (public domain / Unlicense) and the LZMA SDK 25.01 (Igor Pavlov -
+     public domain)
+
+4. VICE (libretro/vice-libretro) - the Commodore 64 for Psychedelia - GNU GPL version 2 or later (VICE-GPL-2.txt).
+   vice_x64_libretro.dll in Psychedelia\.
+
+5. Atari800 (libretro/libretro-atari800) - the Atari 800 for Colourspace - GNU GPL version 2 or later
+   (ATARI800-GPL-2.txt). atari800_libretro.dll in Colourspace\. It includes Altirra's replacement Atari OS:
+     Altirra - Atari 800/800XL emulator, Kernel ROM replacement, version 3.11. Copyright (C) 2008-2018 Avery Lee.
+     Copying and distribution of this file, with or without modification, are permitted in any medium without
+     royalty provided the copyright notice and this notice are preserved. This file is offered as-is, without any
+     warranty.
+
+6. C++/WinRT 2.0.250303.5 (Microsoft, from the Windows SDK) - MIT licence (CppWinRT-LICENSE.txt) - the launcher's
+   window capture for the Lightshow (headers, compiled in).
+
+7. The MinGW-w64 runtime, linked statically into the two core DLLs: winpthreads (MIT, with parts under Lockless
+   Inc.'s BSD licence: mingw-w64-winpthreads-COPYING.txt) and GCC's runtime libraries (GPL with the GCC Runtime
+   Library Exception, which places no conditions on the program they are linked into).
+
+THE LIGHT SYNTHS THEMSELVES
+---------------------------
+Psychedelia (1984), Colourspace (1985) and Trip-A-Tron (1988): (c) Jeff Minter / Llamasoft. Colourspace for the
+Atari 8-bit was published by Antic. The Virtual Light Machine (1995): Jeff Minter, for Atari Corporation's Jaguar CD;
+the image here (VirtualLightMachine.jag) is mwenge's build (github.com/mwenge/vlm). Neon (2005): Jeff Minter /
+Llamasoft. They are included with the blessing of Jeff Minter and Giles (Llamasoft), who
+want them preserved and played. mwenge's commented disassemblies of Psychedelia and Colourspace and his VLM
+reconstruction (the Llamasoft Source Code Project, https://mwenge.github.io/llamaSource/) made much of this project
+possible.
+
+Manuals: Colourspace's is Jeff's own (from Antic's disk B); Trip-A-Tron's was typed up by James "Piku" Grimwood in
+2003; Neon's is Jeff's guide from minotaurproject.co.uk.
+
+The launcher's panels are made from the original packaging and from the programs' own pictures. The ALSO BY
+LLAMASOFT list shows the games' store pictures, which belong to their publishers, and Frogacuda's OpenMinotaur title
+screen. The icons, the pixel font and the CRT shaders are this project's own.

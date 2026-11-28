@@ -1,0 +1,88 @@
+# Lightsynth Collection
+
+Jeff Minter's light synthesisers, 1984 - 2005, on the PC - each one playing along to whatever music your PC plays.
+
+<!-- A personal introduction will go here. -->
+
+## The light synths
+
+| Year | Program | Originally on | How it runs here |
+|------|---------|---------------|------------------|
+| 1984 | **Psychedelia** | Commodore 64 | the original disk on an emulated C64 (VICE) |
+| 1985 | **Colourspace** | Atari 800 | the original disk on an emulated Atari 800 (Atari800) |
+| 1988 | **Trip-A-Tron** | Atari ST | the original on our own Atari ST machine |
+| 1995 | **Virtual Light Machine** | Atari Jaguar CD | the VLM core on an emulated Jaguar (Virtual Jaguar) |
+| 2005 | **Neon** | Xbox 360 dashboard | native on the PC (static recompilation) - you supply one file, see below |
+
+## Features
+
+- **Every synth listens to your PC.** Spotify, YouTube, a music player: whatever is playing, each program hears it
+  (WASAPI loopback) and reacts. The original programs never heard music this way (except the VLM, which listened to
+  CD audio): the 8-bit and ST synths are *played* by the music like instruments - gestures that grow with the music's
+  fullness, straight-line strikes on isolated beats, new presets, symmetries and shapes at drops, breakdowns and
+  phrase changes. The VLM gets the music where its DSP read the CD; Neon reads it as it did on the Xbox 360.
+- **The Lightshow.** All five run at once, off-screen, captured live on the GPU and mixed like a TV vision mixer:
+  cuts, crossfades, bursts, wipes, duets, chosen by the music's sections. Play with it any time without breaking it:
+  kaleidoscope tiles, glow, echo trails, light pulses, jitter, freeze, hold - and each synth's own touch on the
+  right stick (Neon's camera, the VLM's Hyperdelic Interactor, Trip-A-Tron's spirograph and starfields).
+- **Instruments on a pad.** Psychedelia, Colourspace and Trip-A-Tron share one pad layout: the left stick moves the
+  light, RT paints (half pressed: pulses), A surprises you, B adds an accent, the right stick pushes each program's
+  live settings out from the preset (pulse, slow-mo, rush, shrink). Readouts beside the picture show what is on.
+- **One launcher** with cover panels, each program's history, its manual (Colourspace, Trip-A-Tron, Neon) and a
+  background light synth of its own that plays your music too. Add to Steam (with library art) from its settings.
+- **One settings menu** in all five programs: controls, picture, sound, return to the launcher.
+- **CRT+ and CRT++ looks**: a CRT shader with halation and an aperture grille, and CRT++'s feedback trails, which
+  stream from the light, take the synth's own colours and follow the right stick.
+- **Safer to watch**: Colourspace's full-screen stroboscopics are replaced by a beat pulse, and a flash guard
+  keeps the 8-bit synths under the WCAG general flash threshold. Light synths still flash and pulse: take care if
+  you are sensitive to flashing light.
+- **The Virtual Light Machine, faster**: all 90 effects (named), at under 3 ms a frame.
+
+## Playing
+
+Download the release zip, unpack it anywhere and start `LightsynthCollection.exe`. Play some music first. The
+package includes the disks for Psychedelia, Colourspace, Trip-A-Tron and the Virtual Light Machine. Its README.txt
+lists every control.
+
+**Neon** needs one file you supply: `dash.xex` of the Xbox 360 "Blades" dashboard, version 2.0.1888. The Internet
+Archive has it: https://archive.org/details/xbox360dashboardxexformat - download "Xbox 360 Dashboard.zip" and drop
+it (or just its `Dashboards\Blades\dash.xex`) on the launcher's window. The launcher keeps only the part Neon needs
+(1.3 MB); until then Neon's panel is greyed out and the Lightshow plays the other four.
+
+Requirements: 64-bit Windows 10 or 11; for Neon a Direct3D 12 (or Vulkan) GPU; for the Lightshow Direct3D 11.
+
+## Sources and thanks
+
+- The light synths are Jeff Minter's / Llamasoft's, included with the blessing of Jeff Minter and Giles.
+- mwenge's Llamasoft Source Code Project, https://mwenge.github.io/llamaSource/, made much of this possible:
+  - Psychedelia and Colourspace: https://github.com/mwenge/psychedelia (commented disassembly; Colourspace in its
+    COLORSPACE.md and src)
+  - Virtual Light Machine: https://github.com/mwenge/vlm (reconstructed source; the VirtualLightMachine.jag in the
+    package is its build)
+- Trip-A-Tron's manual was typed up by James "Piku" Grimwood in 2003; Colourspace's is Jeff's own, from Antic's
+  disk; Neon's is Jeff's guide from minotaurproject.co.uk.
+- Emulation and libraries: VICE, Atari800, Virtual Jaguar (our fork is in `third_party/virtualjaguar`), Musashi,
+  SDL 3, miniaudio, the ReXGlue SDK. `licenses/THIRD-PARTY-NOTICES.txt` lists every part, its licence and its source.
+
+## Building
+
+Windows, Visual Studio 2026 (18) with its clang and CMake, Ninja, Git Bash, Python 3 with Pillow (for the art
+scripts). The repository has no disks, firmware or dashboard files: put them in `Private\` (see CLAUDE.md "Layout").
+
+1. `third_party\SDL` (SDL 3.4.16 source) and `third_party\miniaudio` (0.11.21); `tripatron\third_party\musashi`
+   (https://github.com/kstenerud/Musashi) and `tripatron\third_party\miniaudio`.
+2. The libretro cores: `tools/build_cores.sh` in Git Bash with a MinGW-w64 gcc / make (`MINGW=<its folder>`).
+3. `build.bat` -> `build\` (the launcher, Psychedelia, Colourspace, the VLM); `tripatron\build.bat`.
+4. Neon: the ReXGlue SDK (https://github.com/rexglue/rexglue-sdk, with the patches named in
+   `neon/patches/rexglue-sdk`) installed to `neon\third_party\rexglue-sdk\win-amd64`, `dash.xex` in
+   `Private\Neon\`, then `neon\build_trimmed.bat` / `neon\Tools\package_portable.ps1`.
+5. `tools\package_collection.ps1 -Public` -> `dist\public\LightsynthCollection-<version>.zip`.
+
+CLAUDE.md (and `tripatron/CLAUDE.md`, `neon/CLAUDE.md`) are the working notes: how each part works, the addresses
+and patches, test options. PLAN.md has the status and ideas.
+
+## Licence
+
+Our code is under the MIT No Attribution licence (LICENSE). `vlm.exe` contains Virtual Jaguar and is under the GNU
+GPL version 3 as a whole; the emulator cores (VICE, Atari800) are GPL-2 programs of their own. See
+`licenses/THIRD-PARTY-NOTICES.txt`.

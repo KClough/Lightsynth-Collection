@@ -1,0 +1,26 @@
+reference/
+Private/
+build/
+build_prof/
+dist/
+logs/
+# third_party: only our Virtual Jaguar fork is in git (vendored: tools/vendor_core.py; its history in _coregit/)
+third_party/*
+!third_party/virtualjaguar/
+third_party/virtualjaguar/src/core/version.h
+# the forks' own third_party (Musashi; the ReXGlue SDK, its PDBs and licence texts)
+neon/third_party/
+tripatron/third_party/
+*.zip
+*.jag
+tools/__pycache__/
+neon/Tools/__pycache__/
+Art/panels/
+Art/more_src/
+Art/steam/
+# Neon's fork: the build, the C++ recompiled from the user's dashboard file (made by the build), debug dumps
+neon/out/
+neon/generated/default/
+neon/generated/trimmed/
+*.bin
+*.xex

@@ -1,0 +1,67 @@
+cmake_minimum_required(VERSION 3.24)
+project(LightsynthCollection VERSION 0.1.0 LANGUAGES C CXX RC)
+
+# The Lightsynth Collection: Jeff Minter's light synths on PC (PLAN.md). Shared code (menu, CRT looks, settings,
+# controls, volume, music) comes from the Tempest Collection and Llamasoft on the ST (music.cpp).
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+  set(CMAKE_BUILD_TYPE Release)
+endif()
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+
+set(SDL_SHARED OFF CACHE BOOL "" FORCE)
+set(SDL_STATIC ON CACHE BOOL "" FORCE)
+set(SDL_TEST_LIBRARY OFF CACHE BOOL "" FORCE)
+set(SDL_EXAMPLES OFF CACHE BOOL "" FORCE)
+add_subdirectory(third_party/SDL EXCLUDE_FROM_ALL)
+
+# The Virtual Jaguar core (branch llamasoft-vlm: + the line-in hook), built by its own CMake module.
+set(VJ_LTO_ENABLED OFF)
+function(vj_optimise target)
+endfunction()
+list(APPEND CMAKE_MODULE_PATH "${CMAKE_SOURCE_DIR}/third_party/virtualjaguar/app/cmake")
+include(VJCore)
+if(CMAKE_C_COMPILER_ID MATCHES "Clang")
+  target_compile_options(vj_core PRIVATE -w)
+  target_compile_options(vj_libchdr PRIVATE -w)
+endif()
+
+# Shared by every program of the collection.
+add_library(lscommon STATIC src/settings.cpp src/volume.cpp src/runlog.cpp src/menu.cpp src/pixfont.cpp
+            src/controls.cpp src/crt.cpp src/crt_menu.cpp src/music.cpp src/miniaudio_impl.cpp src/show_pad.cpp)
+target_include_directories(lscommon PUBLIC src third_party/miniaudio)
+target_link_libraries(lscommon PUBLIC SDL3::SDL3-static)
+target_compile_definitions(lscommon PUBLIC _CRT_SECURE_NO_WARNINGS _USE_MATH_DEFINES)
+
+# Virtual Light Machine (Jaguar CD, 1995).
+add_executable(vlm WIN32 src/vlm_main.cpp src/vlm_menu.cpp src/vlm_cart.cpp src/vlm_fx.cpp src/host.cpp res/vlm.rc)
+target_link_libraries(vlm PRIVATE vj_core lscommon)
+if(WIN32)
+  target_link_libraries(vlm PRIVATE ws2_32 iphlpapi winmm)
+endif()
+
+# The 8-bit light synths (src/synth8_main.cpp): one program, named per title (psychedelia.exe, colourspace.exe: the
+# same code, each exe with its own icon); the libretro cores are DLLs built by tools/build_cores.sh (Git Bash +
+# MinGW), copied next to the programs.
+add_library(synth8 OBJECT src/synth8_main.cpp src/synth8_play.cpp src/flash_guard.cpp src/synth8_hud.cpp src/performer.cpp src/motion.cpp src/lr_host.cpp)
+target_link_libraries(synth8 PRIVATE lscommon)
+foreach(t psychedelia colourspace)
+  add_executable(${t} WIN32 $<TARGET_OBJECTS:synth8> res/${t}.rc)
+  target_link_libraries(${t} PRIVATE lscommon opengl32)
+  if(WIN32)
+    target_link_libraries(${t} PRIVATE winmm)
+  endif()
+endforeach()
+# The launcher: lightsynth.exe (src/ls_launcher.cpp), the collection's front, starts the programs as processes.
+add_executable(lightsynth WIN32 src/ls_launcher.cpp src/ls_view.cpp src/ls_show.cpp src/mix_capture.cpp src/steam_shortcut.cpp res/lightsynth.rc)
+target_link_libraries(lightsynth PRIVATE lscommon d3d11 dxgi dwmapi windowsapp)
+
+# Lightshow experiment (2026-11-22): mixtest.exe captures two synths' windows (Windows.Graphics.Capture) and mixes them.
+add_executable(mixtest WIN32 src/mix_test.cpp src/mix_capture.cpp)
+target_link_libraries(mixtest PRIVATE lscommon d3d11 dxgi dwmapi windowsapp)
+
+add_custom_target(synth8_cores ALL
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/third_party/vice-libretro/vice_x64_libretro.dll"
+          "${CMAKE_SOURCE_DIR}/third_party/libretro-atari800/atari800_libretro.dll" "${CMAKE_BINARY_DIR}"
+  DEPENDS psychedelia)

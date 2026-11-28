@@ -1,0 +1,50 @@
+From 03720455acfd9a2b3a8d22bf5549879791a00f8a Mon Sep 17 00:00:00 2001
+From: jedeyesniv-art <326213404+jedeyesniv-art@users.noreply.github.com>
+Date: Sat, 24 Oct 2026 12:15:00 +0100
+Subject: [PATCH] Memory: function table in the heap that holds the image
+
+System images such as the Xbox 360 dashboard load at 0x92000000, in the 4 KB-page heap at 0x90000000; the table
+was always allocated from the 64 KB-page heap at 0x80000000 and failed there.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/system/xmemory.cpp | 16 +++++++++++++---
+ 1 file changed, 13 insertions(+), 3 deletions(-)
+
+diff --git a/src/system/xmemory.cpp b/src/system/xmemory.cpp
+index c435094..1d8f9a7 100644
+--- a/src/system/xmemory.cpp
++++ b/src/system/xmemory.cpp
+@@ -795,8 +795,17 @@ bool Memory::InitializeFunctionTable(uint32_t code_base, uint32_t code_size, uin
+       "(+{:08X} thunk reserve)",
+       table_base, table_size, code_base, code_base + code_size, kThunkReserveSize);
+ 
+-  if (!heaps_.v80000000.AllocFixed(
+-          table_base, table_size, 0x10000,
++  // The table goes right after the image, in whichever heap holds it: 0x82000000 titles land in the 64 KB-page
++  // heap, system images such as the dashboard (0x92000000) in the 4 KB-page heap at 0x90000000.
++  BaseHeap* heap = LookupHeap(table_base);
++  if (heap == nullptr) {
++    REXSYS_ERROR("No heap for the function table at {:08X}", table_base);
++    return false;
++  }
++  const uint32_t table_page = heap->page_size();
++  table_base = (table_base + table_page - 1) & ~(table_page - 1);
++  if (!heap->AllocFixed(
++          table_base, table_size, table_page,
+           memory::kMemoryAllocationReserve | memory::kMemoryAllocationCommit,
+           memory::kMemoryProtectRead | memory::kMemoryProtectWrite)) {
+     REXSYS_ERROR("Failed to allocate function table at {:08X}", table_base);
+@@ -839,7 +848,8 @@ bool Memory::DestroyFunctionTable(uint32_t code_base) {
+   REXSYS_DEBUG("Destroying function table at {:08X}, size {:08X} for code {:08X}-{:08X}",
+                table_base, table_size, logged_code_base, logged_code_base + logged_code_size);
+ 
+-  heaps_.v80000000.Release(table_base);
++  if (BaseHeap* heap = LookupHeap(table_base))
++    heap->Release(table_base);
+   return true;
+ }
+ 
+-- 
+2.55.0.windows.5
+

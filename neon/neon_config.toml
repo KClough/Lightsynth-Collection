@@ -1,0 +1,20 @@
+# Neon codegen config (included by neon_manifest.toml).
+
+# Function starts without .pdata, reached only by tail branches (codegen "UnresolvedCall"). Each follows a
+# terminator (b / bctr).
+[functions]
+0x92180498 = {}
+0x921FEBE8 = {}
+0x9240C580 = {}
+0x92180438 = {}
+0x921803E8 = {}
+
+# D3D command buffer size (src/neon_driver.cpp CommandBufferSizeHook). The ring-buffer setup sub_920BC2F8 (the
+# VdInitializeRingBuffer caller) reads D3DRING_BUFFER_PARAMETERS: +0xC secondary size (default 2 MB, r24),
+# +0x14 segment count (default 32, r11). Hooked after both defaults, before the segment size division. Heavy
+# presets filled 64 KB segments mid-frame and waited (sub_920BBD68 -> sub_920BB988) for the GPU, which finishes
+# work around the vblank: 37-54 fps on 26 of the 100 presets.
+[[midasm_hook]]
+address = 0x920BC40C
+name = "CommandBufferSizeHook"
+registers = ["r24", "r11"]

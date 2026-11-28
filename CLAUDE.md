@@ -1,0 +1,340 @@
+# Lightsynth Collection - Jeff Minter's light synths on the PC
+
+Five of Jeff Minter's light synths (1984-2005), each running on modern PCs and reacting to whatever music the PC
+plays, behind one launcher with a live Lightshow that mixes them. Plan, status and ideas: PLAN.md. Repository:
+https://github.com/jedeyesniv-art/Lightsynth-Collection. Same toolchain and spirit as the Tempest Collection and
+Llamasoft on the ST.
+
+Disks, firmware and the Xbox dashboard are never in git (.gitignore: *.zip, *.jag, *.xex, *.bin, Private/,
+reference/, third_party/ except our Virtual Jaguar fork, build/, logs/, dist/). Edit C++ with an editor or the
+Edit / Write tools: Python edit scripts in shell heredocs have turned "\n" in C++ strings into real newlines.
+
+## Layout
+- src/ shared (from the Tempest Collection, keep them alike): menu, pixfont, controls, settings, volume, runlog,
+  crt + crt_menu + shaders/ (CRT+ / CRT++), host (the static Virtual Jaguar libretro host; + LoadBytes); music.cpp
+  (Neon's analysis: WASAPI loopback, 20 bands, bass / mid / treble, beats; + PullStereo: the raw music, resampled,
+  for programs that listen for themselves) + miniaudio_impl.cpp, log.h.
+- src/vlm_*: the Virtual Light Machine. src/synth8_*: Psychedelia / Colourspace. src/ls_*: the launcher.
+  CMake: lscommon (shared) + one target per program.
+- third_party/: SDL 3.4.16, miniaudio, the libretro cores - not in git; virtualjaguar IS in git (vendored with
+  tools/vendor_core.py; LLAMASOFT-NOTES.txt lists our changes: the line-in hook, the VLM speed work) - edit it as
+  plain files.
+- Private/ (not in git): the disks (Psychedelia (1984)(Llamasoft).d64, Antic Colourspace\Colourspace A.atr,
+  Trip-A-Tron\), Neon\dash.xex (+ dash_base.bin), manuals\, seed\ (settings a local package starts from).
+  VirtualLightMachine.jag sits at the repo root (mwenge's build: github.com/mwenge/vlm releases).
+- reference/ (not in git): mwenge/psychedelia and mwenge/vlm (sources + vlm-syms.txt). mwenge's index of
+  Llamasoft sources: https://mwenge.github.io/llamaSource/.
+- Licences: our code MIT-0 (LICENSE); vlm.exe is GPL-3 as a whole (Virtual Jaguar, static). licenses/
+  THIRD-PARTY-NOTICES.txt = every part, its licence, which exe, where the source is; licenses/ also has
+  mingw-w64-winpthreads (static in the core DLLs) and C++/WinRT. The package puts LICENSE.txt + the notices in every
+  folder's licenses\, each program's own third-party texts beside them. tripatron/licenses and neon/licenses have
+  the forks' notices. Shipped texts describe Neon only as a program of the collection: its third-party notices and
+  how to supply dash.xex.
+- Tools: tools/jrisc_dis.py (Jaguar GPU / DSP disassembler: file offset, load address, count); tools/kml.py
+  (Trip-A-Tron's KML as text); tools/build_prof.bat [--target x] -> build_prof\ (Release + PDBs) + sampler.exe
+  (tools/sampler.cpp: samples the main thread ~2 kHz, self / inclusive / hottest lines):
+  build_prof\sampler.exe 15 out.txt <full path>\build_prof\vlm.exe --headless ...
+- Build: build.bat (clang + Ninja in the VS 18 environment; from PowerShell: cmd /c build.bat) -> build\: vlm.exe,
+  psychedelia.exe, colourspace.exe, lightsynth.exe, mixtest.exe.
+- Two independent programs with their own builds (nothing is built from the projects they came from):
+  - tripatron\: Trip-A-Tron on our own Atari ST machine (from Llamasoft on the ST, stripped to Trip-A-Tron) ->
+    tripatron\build\tripatron.exe (tripatron\build.bat; SDL = ours, Musashi in tripatron\third_party). Disk:
+    Private\Trip-A-Tron\. Notes: tripatron\CLAUDE.md.
+  - neon\: Neon, the Xbox 360 dashboard's light synth, statically recompiled -> neon.exe (neon\build.bat; the
+    installed ReXGlue SDK in neon\third_party\rexglue-sdk\win-amd64, not in git). Generated C++ (neon\generated\
+    default / trimmed, made from dash.xex) and neon\out are git-ignored. Full build ~10 min. Notes: neon\CLAUDE.md.
+
+## Launcher (lightsynth.exe -> LightsynthCollection.exe)
+- src/ls_launcher.cpp (process / focus handling from the Tempest Collection's launcher) + src/ls_view.cpp (3:4 cover
+  panels, pixel font, warp). Entries in date order: psy, csp (next to the launcher, --from-launcher), trip
+  (tripatron.exe --program=TRIP.PRG), vlm, neon (neon.exe), the Lightshow, ALSO BY LLAMASOFT. The forks' exes:
+  settings trip_exe / neon_exe, else Trip-A-Tron\ / Neon\ next to the launcher, else ..\tripatron\build\tripatron.exe
+  and ..\neon\dist\Neon\neon.exe. Programs start in their own folder; missing exes / cores / disks grey the panel
+  with what's missing.
+- Backgrounds: one small light synth per program played by music.cpp (setting react), calm drift in silence: psy =
+  blocky four-way mirrored star trails in C64 colours, csp = mirrored lightform rings, trip = spinning polygon /
+  star feedback, vlm = spectrum ring in a zooming feedback, neon = inward tunnel, beat rings.
+- X (keyboard H) = the history card (Prog::card). Y (keyboard M) = the manual reader (lsview::DrawManual; >= 82
+  columns, long lines wrapped with their indent; up / down + held repeat, left stick smooth, left / right page,
+  LB / RB ten pages, Home / End; position kept per manual). manuals\<id>.txt next to the launcher, else
+  Private\manuals\: csp.txt = Colourspace's manual from Antic's disk B (Colourspace B.atr is a DOS 2 disk with a doc
+  reader + DOC.000 / DOC.001, extracted by following the DOS 2 sector chains), trip.txt = MANUAL.TXT from
+  Trip-A-Tron's folder (Piku's 2003 transcription), neon.txt = minotaurproject.co.uk/x360manual.php + 360m1-4.php
+  (fetch with plain http), paragraphs rejoined, cp1252 quotes fixed, pictures left out. Psychedelia and the VLM have
+  none yet. Test: --manual=i --scroll=k.
+- Add to Steam (from the Tempest Collection): src/steam_shortcut (keep alike: binary shortcuts.vdf of the most
+  recent account, grid art <appid>p / .png / _hero / _logo) + SteamRoots (registry or Proton's
+  STEAM_COMPAT_CLIENT_INSTALL_PATH), HostPath, SteamExePath, FindProcess, RunDetached. The settings menu's LAUNCHER
+  entry ("Add to Steam", or "Steam library art" once it is in Steam; not shown without Steam, nor on the Deck before
+  it is in Steam) and the key S. Not in Steam yet: Steam running -> "choose it again" within 6 s, then steam.exe
+  -shutdown, the entry "Lightsynth Collection" + art written, Steam started again. In Steam already (always on the
+  Deck): the art only. Art: tools/steam_art.py -> Art\steam\ (capsule 600x900, wide 920x430, hero 1920x620, logo,
+  icon_256); the package copies it to steam_art\. Tests: --steam-button, LAUNCHER_NO_REGISTRY=1 +
+  STEAM_COMPAT_CLIENT_INSTALL_PATH=<fake root with userdata\<id>\config\localconfig.vdf> +
+  LAUNCHER_STEAM_NOT_RUNNING=1 (never closes a real Steam), LAUNCHER_FAKE_WINE=1.
+- ALSO BY LLAMASOFT: the last panel (id "more"; no card / manual; IsSynth() keeps it and "show" out of the synth
+  counts and the Lightshow). A opens the list (lsview::SetMore / DrawMore): Jeff's Steam games, then FREE ON GITHUB
+  (the Tempest Collection, Minotaur Project Remastered, OpenMinotaur, Llamasoft on the Atari). A on a row:
+  steam://store/<id> when Steam is registered or under Wine, else the https page; GitHub pages in the browser
+  (Wine: steam://openurl/). Art: tools/more_art.py -> Art\panels\more*.png (inputs in Art\more_src). Tests:
+  --more=N, LAUNCHER_DRY_URL=1 (A logs the link).
+- Neon's dashboard file: the panel is greyed ("dashboard file needed", what to drop and where to get it) until
+  neon.exe's file is found (NeonDataFound: neon_core.xex for the trimmed neon.exe, or dash.xex, in game\ / its
+  folder / Private\[Neon\] up the tree - so inside the repo a package always finds Private\Neon\dash.xex: test the
+  greyed panel unpacked elsewhere); a missing one also keeps Neon out of the Lightshow. Dropping dash.xex or the
+  Internet Archive's zip on the window (SDL_EVENT_DROP_FILE; test: --drop=<file>) runs neon.exe
+  --neon_install=<file> on a thread: it writes only Neon\game\neon_core.xex (1.3 MB), then the list reloads on Neon
+  ("NEON IS READY" or the error).
+- Icons: tools/make_icons.py -> res\icons\*.ico, in each program's accent colour (launcher a five-colour pinwheel,
+  Psychedelia mirrored trails, Colourspace lightform rings, Trip-A-Tron a turning star, VLM a spectrum ring, Neon a
+  tunnel); res\<name>.rc (icon + version info); copies in tripatron\res and neon\res.
+- Panel art: tools/launcher_art.py -> Art\panels\ (git-ignored): psy / csp covers, trip cut from a scan, vlm from a
+  vlm.exe shot, neon from a neon.exe window capture (how they were taken is in the script).
+- Tests: build\lightsynth.exe --shot=x.bmp --frames=N --select=i --card=i --scroll=k --music=logs\test120.wav
+  --menu; --autostart=i logs the start / focus / exit on stderr. From PowerShell use Start-Process -Wait (WIN32).
+
+## Packages (tools/package_collection.ps1)
+- Default -> dist\LightsynthCollection\ (a local copy, never published: Neon's neon_core.xex made from
+  Private\Neon\dash.xex, settings seeded from Private\seed): LightsynthCollection.exe, README.txt
+  (tools/package_readme.txt), art\, steam_art\, manuals\, licenses\, userdata\ (the launcher's); each program in its
+  own folder - Psychedelia\, Colourspace\, Virtual Light Machine\ (exe, core DLL, game\ with its disk, system\,
+  licenses\, userdata\), Trip-A-Tron\, Neon\. Without -SkipBuild it builds all three (ours, tripatron, Neon's
+  packager). userdata folders survive repackaging.
+- -Public [-Version 1.0] = the release: dist\public\LightsynthCollection\ made fresh (empty userdata, no seeds;
+  Trip-A-Tron installs itself from TRIP1.TOS on first run), the four disks in, Neon\game\ empty, README without the
+  "Don't share it" line, a scan (fails on .xex / .bin / .pdb / .log / .zip or userdata files; warns on local paths -
+  the exes carry only source / PDB paths of the build machine), then LightsynthCollection-<v>.zip (~40 MB).
+  Verified from the unpacked zip outside the repo: Neon greyed with the instructions, --drop of dash.xex installs
+  neon_core.xex, all five and the Lightshow run.
+- Every DLL we ship must import only Windows DLLs: objdump -p <dll> | grep "DLL Name"; test launches with MinGW /
+  Git\usr / Strawberry off PATH (a core once imported libwinpthread-1.dll, found only through Git Bash's PATH).
+
+## One settings menu in all five
+- Every program shows src/menu.cpp's menu (+ Kind::Info rows = Page::Info(label, text), never selected): Resume /
+  the program's sections / CONTROLS (Info rows: the fixed controls, then the Buttons fold) / PICTURE / Return to
+  launcher. Accent = the program's colour (psy green, csp orange, trip gold, vlm pink, neon blue). Tests: --menu=F
+  opens it (every section) at frame F (psychedelia / colourspace / vlm, with --winsize + --frameshot).
+- Trip-A-Tron: tripatron\src\lsmenu.cpp/.h (this menu.cpp renamed), with --from-launcher=lightsynth. Neon: neon\src\
+  lsmenu.cpp/.h with ImGui drawing (neon\CLAUDE.md). Neon's render resolution auto rounds down (1080p -> 720p);
+  resolution / API changes restart Neon with exit code 75 - the launcher (kRestartedCode) then follows the newest
+  process of that exe.
+
+## The Lightshow (src/ls_show.cpp, the director)
+- A panel (id "show": lilac; background = the five backgrounds in turn; cover = the five panels as slanting bands).
+  mix_capture.cpp: Windows.Graphics.Capture (C++/WinRT, Windows SDK 10.0.26100) captures each synth's window on the
+  GPU into an SDL texture, cropped to the client area (DWM extended frame bounds). The renderer must be "direct3d11"
+  with SDL_HINT_RENDER_DIRECT3D_THREADSAFE (else the free-threaded frame pool fails with E_NOINTERFACE; any other
+  renderer and the panel says "can't run on this PC"); COM is MTA (CoInitializeEx before SDL). Captures stay live
+  while covered or off-screen (past the virtual screen's right edge, WS_EX_TOOLWINDOW, bottom of the z-order).
+- One synth on air, the next started its warm-up + 3 s before it is due (Warmup(): VLM 3, Neon 4, csp 7, psy 8,
+  trip 10 s), off-screen 1280x720, own userdata (userdata\lightshow\), all in a job object (killed with the show or
+  the launcher). Order: a shuffled bag (all come round before any repeats, never the one on air). After
+  show_seconds (default 40) it waits for a moment (sections as performer.cpp): drop = burst (new one added at full,
+  old fades 2 s) or a 0.8 s iris, breakdown = a duet, phrase (16 beats) = one of cut / burst 1.5 s / crossfade 3 s /
+  lighten 4 s / wipe 1.2-2.4 s, > 16 s waiting = crossfade or wipe on a beat, > 24 s or silence = 5 s crossfade.
+- Every layer is DrawLayer: a texture added (ONE/ONE) or MAX-blended (lighten), whole or as a 64x36 mesh whose
+  vertex colours carry a weight (WipeWeight: soft edge 0.15; left / right / down / up / diagonal / iris / doors /
+  shutters). Duet = both on (added 0.7 each, or lightened) after a 2.5 s way in, until a drop (0.4 s out), a phrase
+  after 8 s, or 20 s (2.5 s out). A bright Neon tends to dominate a lightened duet.
+- Captions (lower third, show_captions) 1-7 s after a change; "PLAY SOME MUSIC" after 4 s of silence. A synth that
+  dies or has no window in 30 s is replaced (two failures: out of the show). B / Back / Esc / Backspace / a click
+  end it (not in its first 0.5 s); while a new synth window may have taken the front (3 s) the launcher takes it
+  back.
+- Showcase mode (each program's --showcase): no pad, no keys, no menu, no text (Psychedelia / Colourspace draw only
+  Title::show_crop of the core's frame: Psychedelia 320x192 at (32, 35) - without its message row; Colourspace
+  320x184 at (10, 25) - without the status line), the music in charge, a random preset / effect once running.
+  --showcase-fit=fill (default: 4:3 covers 16:9, top and bottom cut) | whole (bars); launcher setting show_fit.
+  Trip-A-Tron's --showcase clicks through its title (performing at ~frame 153); Neon --neon_pad=0 +
+  --neon_preset=<a new one each start, none of the last 12>.
+- No blip at a new synth: nothing on the drawing thread waits on another process. Each synth puts itself off-screen
+  (--showcase-pos=X,Y; Neon --neon_showcase_pos): the SDL programs create their window hidden +
+  SDL_WINDOW_NOT_FOCUSABLE, set WS_EX_TOOLWINDOW themselves (not SDL_WINDOW_UTILITY: an owned window, which the
+  launcher's search skips), place, then show; Neon moves itself at frame 30 (moved before its D3D12 graphics start,
+  its capture stays black) and is cloaked (DWMWA_CLOAK) until then. The launcher only reads the window's place,
+  captures once it is off-screen and >= 2 s old, moves a window that stays on a screen > 3 s with
+  SWP_ASYNCWINDOWPOS; CreateProcess and the capture's setup (mixcap::Source::StartAsync) run on worker threads.
+  Priorities: synths BELOW_NORMAL, NORMAL once on air; the launcher ABOVE_NORMAL during the show; the mixer's D3D11
+  GPU thread priority +7 (IDXGIDevice::SetGPUThreadPriority). Diagnostics: stderr "launcher: late frame ... the
+  frame before: events / viewer / front / update / draw (notes ...)", "the front is now ...", events that took
+  > 30 ms and every pad / joystick / focus event ("launcher: S: event 0x..."). The launcher keeps its pad from the
+  pad events (SDL_GetGamepads every frame stalled 100-250 ms while synths started).
+- Neon's render resolution in the show: setting show_neon_res: neon (default: Neon's own render_scale) or 1 / 2 / 3.
+- The viewer (lsshow::Viewer / Play; the first pad + keys; sliders spring back): left stick X = size (pow(2, x):
+  smaller = mirrored tiles, a kaleidoscope), Y up = glow (copies 1.04 / 1.12 / 1.25 as a halo), Y down = echo
+  trails (two render targets in turn: the last trail x0.78-0.95, 0.4% bigger, 0.12 deg turned, MAX-blended under
+  the mix), RT = light pulses (beats flash + punch in 6%, a press fires one), LT = jitter (a beat kick 3% of the
+  width + a small wobble, R / G / B parted). Eased: rise 0.05-0.12 s, back 0.5 s. X = freeze (per effect the
+  stronger of frozen / stick); A = hold (the director stops changing; the next one still warms up), again = move on
+  at the next beat or 1.5 s. Marks top right (lsview::DrawShowMark), the controls hint under the first caption.
+  Nothing touched = drawn straight to the screen; else the mix goes into a render target and Compose() draws it.
+  Tests: --show-play=S:hold|freeze|lx=v|ly=v|lt=v|rt=v.
+- Each synth's own touch: a shared block per synth (src/show_pad.h, neon\src\show_pad.h: keep alike;
+  "Local\LightsynthShowPad_<launcher pid>_<n>", made before the process starts; --show-pad=<name>, Neon
+  --neon_show_pad) written every frame (on_air, sticks, held). The launcher gives it only to an exe whose text has
+  "show pad: %s" in it (Neon: the option's help text). Right stick: Psychedelia / Colourspace = the four pushes;
+  VLM = the Jaguar d-pad with vlm_mode ($1AE02A) = 1 (symadj moves the interactor pixcon / piycon only in VLM mode;
+  about 40 of 72 effects follow it); Trip-A-Tron = the spirograph or a starfield's flight; Neon = both sticks are its
+  camera (the mixer's size / glow ease to none while it is on air). Held (A): VLM no auto change, Psychedelia /
+  Colourspace full music -> pulse, Trip-A-Tron no scene / palette / effect changes.
+- Tests: build\lightsynth.exe --lightshow --music=logs\drop.wav --show-len=12 --show-quit=90 --show-shot=S:x.bmp
+  --show-tr=cut|crossfade|burst|lighten|duet|wipe[:shape] --show-only=trip[,psy] --show-full; LS_SHOW_NO_POS=1;
+  stderr "show: ..." lines. With --music each synth plays the file from its own start (out of step; real use is
+  all of them on the live loopback). build\mixtest.exe (src/mix_test.cpp): the two-synth experiment it grew from
+  (--a= --b= psy|csp|vlm|trip|neon, --auto, --seconds, --shot=S:<bmp>, --fade=0|1, --visible).
+
+## CRT++ played by the synths (Psychedelia, Colourspace, the VLM)
+- crt.h Live / SetLive / FeedColours (not in the Tempest Collection's crt.cpp), on top of the crt_psy_* settings;
+  crt_psy_live = 0 turns it off, crt_psy_follow = 0 keeps the set tint (crt_psy_follow_shift turns the followed hue).
+  Only in CRT++ (crt 2). Trip-A-Tron's CRT is its own copy.
+- The player's right stick only (play::View source 1; the music never moves the trails): right Pulse = trail colours
+  turn (+0.45 rev/s) and tint stronger; left Slow-mo = long trails (x8, lower threshold); up Rush = trails surge
+  outward (zoom +2.6); down Shrink = pulled inward, spiralling (zoom -1.8, twist 2.2 rad/s). Eased: up 0.15 s,
+  back 0.5 s. VLM: its right stick does the same.
+- Centre: psy_trail.frag.hlsl zooms / turns about Params.centre - the real cursor (play::ReadCursor, mapped through
+  Title::show_crop), eased 0.08 s, a wrap taken at once; the VLM stays centred. A new preset / effect = a burst
+  (feed x2.5, zoom kick, ~0.25 s); a new symmetry flips the twist. Colour: FeedColours, every 4th pixel: the bright
+  (> 0.25), saturated (> 0.3) pixels' mean hue vector, eased ~1 s; a rainbow moves it slowly; little colour = keep.
+- tools/build_shaders.py (dxc from the Windows SDK): rebuilding changes the bytes of untouched shaders with another
+  dxc - only commit the ones changed.
+
+## Virtual Light Machine (vlm.exe)
+- VirtualLightMachine.jag (mwenge's build, MD5 0c29604b...) = the Jaguar CD boot ROM: CD BIOS + CD player front end
+  (cdfront) + the VLM core. We don't emulate the CD player: vlm_cart.cpp takes the core out (cdboot1.s's copy loop:
+  lea vlm,a0 / lea $192000,a1 / lea vlmx,a2; 110508 bytes) and builds a cartridge in memory: the original header, a
+  stub at $802000 that copies the core to $192000 and jumps to vlm.s "audio" ($19203E, the audio-reactive mode
+  cdfront starts). VLM_ENTRY=192000 (tests) starts "free" instead (the Jaguar logo demo).
+- Audio in: VLM's DSP (Ian's FFT, ians.s data_array -> $F1B97C) takes samples from the I2S port in slave mode (SMODE
+  $14), where the CD drive delivered CD audio. Core hook vjHostLineIn (jerry.c, the slave branch of
+  JERRYI2SCallback: 44.1 kHz) hands it pairs from a queue the host fills each frame from music::PullStereo (~735 a
+  frame, never more than 3 frames queued). The core's own audio output is dropped (the PC already plays the music).
+- DSP patch (vlm_cart.cpp): the I2S handler discards every sample while a "data track" flag (alternate r13 bit 30)
+  is set; only the CD subcode reader (BUTCH $DFFF1A) clears it, never without a CD. $F1BC5A "jr eq" D4A2 -> "jr
+  always" D4A0. Without it: a black picture (CRY pixels with intensity 0) though everything ran.
+- Effects (vlm_fx.cpp): bank / effect written as VLM's keypad code does (setbth): imatrix $1AF068 (bank, 0-based),
+  skid $1AF05E (1-9), action $1AE524 = gm $196814; only while action is 0. Banks 1-9 + the hidden bank 10 (the
+  splash screen's; mwenge SECRET_EFFECTS.md), setting hidden_bank. The keypad still works the Jaguar way (hold *,
+  bank digit, effect digit, let go) via the number row / - (*).
+- Names: VLM never had any (the Jaguar CD manual: the readout is "bank-effect"), so ours, from frame sheets of all
+  90 (vlm_fx.cpp kNames; Name() = "3-8  Psychedelic Vortex"). Chance (auto change, random, the Lightshow) picks from
+  banks 1-8 only (vlm_fx kChanceBanks): bank 10 shows the Jaguar logo over every effect, bank 9 is near black here
+  (effects 1-4, 7, 8 have feedback window dvf_ws_x 0 in banks.s, but 5, 6 and 9 have one and 5 / 6 are fully black
+  - real VLM or our emulation: not known). Six more mostly-black effects are left out of chance (vlm_fx::Dark: 3-1,
+  6-1, 2-3, 1-9, 6-6, 7-8). The d-pad still reaches all.
+- Controls (vlm_menu.cpp): d-pad / stick left-right = effect, up-down = bank (repeat when held); Y random; LB / RB
+  effect; Start auto change on / off; A B X = Jaguar A B C (VLM's envelope triggers); Back / Esc menu; F11. Keys:
+  arrows, R, Space, Z X C, number row. Auto change (auto_fx): off / 15 / 30 / 60 (default) / 120 s / 32 beats, random
+  or next (auto_order); not while silent. The last effect is saved. Toast with the name.
+- Look: CRT++ by default, native 326 x 240, 4:3 as big as fits. Frames keep running while the menu is open.
+- Speed: 2.7 ms a frame headless (was 6.0), the picture bit-identical on all 90 effects. (1) The core's
+  risc_idle_skip on: the DSP's waits; the GPU polls a flag ($F03A88: load / cmpq / jr, ~58% of its instructions),
+  and the core's GPU skip had failed its gate (VLM starts the GPU with G_CTRL = $11; gpu.c now stores bit 3 only
+  when GPU_SINGLE_STEPPING is off). (2) vjHostPlainBlitFast (blitter_mmio.c): plain 16bpp blits (no Z / compare /
+  clip / gouraud) that stay phrase-aligned run on a tight loop; all others on the accurate Midsummer blitter. VLM's
+  clears (cmd 00010200, 384x384) and intensity-shaded feedback copies (41802E01, ~328x269) are ~95% of its blitter
+  pixels. The core's whole fast blitter smears 22 of the 90 effects (scaled / rotated feedback), and unaligned
+  shaded copies differ by a phrase - hence the alignment rule. VJ_PLAIN16_VERIFY=1 runs each routed blit on both
+  engines and logs any difference to plain16_verify.txt. Tests: --plain-blit=0,
+  --core=virtualjaguar_risc_idle_skip=disabled, --core=key=value. Not yet measured on a Steam Deck.
+- Tests: build\vlm.exe --headless --frames=N --music=logs\test120.wav --userdata=logs\ud --shot=F:x.bmp
+  --cmd=F:next|prev|bank+|bank-|random|auto --press=F:a|b|y|start|select --key=F:0-9|*|# --set=fx_bank=<0-9>
+  --set=fx_effect=<1-9> --set=auto_fx=0; VLM_DEBUG=1 logs the 68K / GPU / DSP PCs, the effect, pixcon / piycon /
+  pad / mode every 60 frames. Window: --winsize=WxH --frameshot=F:x.bmp (quits after). Silence = black picture.
+- Not done: file playback / drag and drop, the edit mode (Pause; mwenge's hack), why bank 9 is dark.
+
+## The 8-bit light synths (psychedelia.exe / colourspace.exe)
+- src/synth8_main.cpp: one program, the title from its file name (one object library synth8, two targets with
+  their own icons; --title= overrides). kTitles: core DLL, disk names, core options, preset keys, symmetry / pattern
+  keys, cursor speed, defaults. Disks next to the exe, in game\ or Private\.
+- Cores (GPL-2, DLLs next to the exe; not in git): tools/build_cores.sh [vice|atari800] (Git Bash + a MinGW-w64 gcc
+  / make: set MINGW) -> third_party/vice-libretro/vice_x64_libretro.dll (libretro/vice-libretro 76cde0b, linked
+  with LDFLAGS=-static) and third_party/libretro-atari800/atari800_libretro.dll (4e7fbc7; built-in Altirra OS, no
+  BIOS files). CMake target synth8_cores copies them into build\.
+- lr_host.cpp + keyboard (SetKeys: polled RETRO_DEVICE_KEYBOARD and SET_KEYBOARD_CALLBACK events), RGB565 /
+  0RGB1555 pictures, and retro_set_controller_port_device(0-1, JOYPAD) after load (without it VICE reads no
+  joystick: its ports default to "none").
+- Psychedelia (C64, VICE x64, PAL, joyport 2, autostart PSYCHEDE.PRG, no true drive, RetroPad mappers off): fire =
+  RetroPad B. Presets: the top row ` 1-0 - = Insert Home Backspace (vice-libretro's positional map); S symmetry,
+  Space pattern. Cursor 80 px/s across, 48 down (8-px cells), wraps at the edges. The play module waits for the
+  program running (Instrument::ready_addr: $9D = 0 out of BASIC direct mode, $C6 = 0 keyboard buffer empty) as well
+  as frame 150 (play::Ready).
+- Colourspace (Atari 800, OS B Altirra, PAL, no BASIC, SIO accel; Colourspace A.atr): starts in its own auto demo;
+  with music, A is pressed at frame 150 ("TERMINATED"). Presets Esc 1-0 < > Backspace; S symmetry, E explosion mode.
+  F2 / F3 / F4 = Option / Select / Start.
+- performer.cpp: the music plays the stick (below); full mode: a random preset every 32 beats, pattern every 48,
+  symmetry on strong beats >= 6 s apart. The player's stick / fire takes over at once (1.5 s quiet after), their
+  choices keep the automatic ones away for 15 s. music_mode 2 full / 1 pulse / 0 off (Start cycles).
+- Controls: the PC keyboard is the machine's (F10 menu, F11 fullscreen; Esc is Colourspace's preset key).
+- Tests: build\psychedelia.exe --headless --frames=N --music=logs\test120.wav --userdata=logs\ud --shot=F:x.bmp
+  --joy=F:udlrf[:len] --key=F:<name>[:len] --set=music_mode=0 --lumalog=<file>. VICE runs ~3000 frames a second
+  headless.
+- Photosensitivity: tools/flash_check.py (WCAG 2.3.1 general flash rule: opposing luminance changes >= 0.1, darker
+  < 0.8, > 3 flashes in any second fails; whole picture and each quarter) over --lumalog. Of 80 Colourspace presets
+  (5 banks x 16), 4 failed raw - 1-6, 2-11, 5-2 (the stroboscopics: UpdateStrobo zeroes the 8 colour registers for
+  `rate` frames, restores them for 2: 5.6-16.7 Hz) and 5-15 (a colour flow stepping PCOLR0 by $0F wraps white ->
+  black for one frame at each peak). Psychedelia: none. Now:
+  - synth8_play PatchStrobe (Instrument::safe_strobe): finds the strobe code in RAM by bytes, NOPs the JMP to
+    UpdateStrobo and makes RestoreStrobo an RTS (checked each frame, re-patched if reloaded; a blackout caught
+    mid-way gets its colours back); log "play: stroboscopics disarmed (...)". Its flag is still the wish: our pulse
+    (Frame::light, synth8_main Pulsed) dims the picture to 45% and flashes it back on the beat or every 0.5 s,
+    >= 0.45 s apart (<= 2.2/s), eased; B held and the music's drops ask for it directly. Runs on emulated frames.
+  - src/flash_guard (both, after the pulse): counts the shown picture's transitions per area over the last second;
+    one that would pass 2.5 flashes is held back (blended toward the new picture only within 0.1 of the last
+    extreme).
+  - After: 80 / 80 presets pass. SYNTH8_RAW_STROBE=1 = the program's own strobe (tests only).
+- Ideas: Colourspace B.atr's other contents, the VIC-20 / C16 Psychedelia, preset banks in Colourspace (Caps), a
+  picture without the C64 border.
+
+## The 8-bit instruments (src/synth8_play.cpp)
+- Pad: left stick = joystick; RT fire (half pressed: pulsed - squeeze_fire: 3 Hz a quarter on .. 10 Hz three
+  quarters, > 92% held), R3 fire lock; right stick = four pushes (below), L3 keeps the current mix as neutral; LB /
+  RB preset, LT next bank (Colourspace: Caps); d-pad up / down symmetry, left / right shape; A random preset +
+  symmetry + shape; B one-shot (Psychedelia: bursts F1 F3 F5 F7 in turn; Colourspace: the strobe wish while held);
+  X style (line mode / explosion); Y look (pixel shape / screen mode); Start music mode; Back menu. All bindable
+  except sticks / d-pad / Back (saved bindings equal to the pre-2026-11-24 defaults are swapped once: binds_layout).
+- Stepped values: write the wanted value - 1, then tap the program's key (its handler steps, redraws, prints). A key
+  that sets a value is held until the value is there, then let go; otherwise Colourspace waits until CH ($02FC) is
+  $FF again, Psychedelia 6 frames; then the value is checked and put right ("play: a key was lost"); 8 frames after
+  a preset key; the key-set trail never passes through 0; queued steps add up (Current() looks at the queue);
+  nothing is written or pressed before ready_frame 150; a safety net puts pulse / trail back in range. Tests:
+  tools/stress_keys.sh <exe> <dir>; SYNTH8_TAPLOG=<hex addr> logs the byte and the queue.
+- RAM (lr::Memory = RETRO_MEMORY_SYSTEM_RAM, 64 KB). Psychedelia (PRG == mwenge orig/psychedelia.prg):
+  presetValueArray $0E3E: pulseSpeed $0E42 (1 solid .. 16), pulseWidth $0E46, baseLevel $0E47 (size 1-7),
+  smoothingDelay $0E3F, cursorSpeed $0E40, lineModeActivated $0E51; zero page symmetry $15 (0-4, S), pattern $0F
+  (0-15, Space); pixelShapeIndex $1D48 (C64 up arrow = RETROK_DELETE); cursorX / Y $0E39 / $0E3A (40 x 24 cells).
+  Colourspace (assembled at $1F00 as in the source): symmetry $ED (0-4, S), lightform $EA (0-23, Space), screenMode
+  $4B08 (0-6, M; 0 = Variable Resolution), explosionMode $2CAF bit 7 (E), pulseSpeed $F3 (0 solid, 1-15) + counter
+  $F4, smoothingDelay $F5, bufferLength $F7 (1-64, set through B: PropagateNewBufferLength), speedBoostAdjust $E8,
+  numberOfLinesToDraw $C2 (2-17, pixel height in mode 0), pixelX / Y $DB / $DC (80 x [$D1] rows), strobe = "/"
+  (toggle), presets Esc 1-0 < > Backspace - =, status texts from $4F4C (Jeff's "BUGGER OFF, NOSEY!!" for symmetry 1
+  swapped for Y-AXIS). Tests: --pad=F:sym+|sym-|shape+|shape-|preset+|preset-|bank|random|style|look|shot|shotup|
+  lock|keep|rx=v|ry=v|rt=v, --ramdump=F:file; tools/peek_core.py <pid> <core dll> <prefix> MEMORY_mem=<off>:65536
+  reads a live process (offsets from nm - ImageBase).
+- Right stick = four pushes: neutral = the preset's own values; each direction pulls its settings toward a target
+  (only outward), strength = how far pushed, diagonals add; let go = back to neutral, L3 = the current mix is the
+  new neutral, a preset loaded = new neutral (Instrument::lives + push[4], RunPushes). Psychedelia: right Pulse
+  (pulseSpeed -> 16), left Slow-mo (smoothing -> 48), up Rush (cursorSpeed -> 1, smoothing -> 1), down Shrink
+  (baseLevel -> 1). Colourspace: right Pulse ($F3 -> 15), left Slow-mo ($F5 -> 48), up Rush ($E8 -> 15, smoothing
+  -> 1), down Shrink (trail -> 8, pixel height $C2 -> 2 in screen mode 0). Smoothing never 0 (a down-counter: 0 =
+  256); stick floor for the trail 8. The music uses right and down, and waits 8 s after the player last used the
+  stick, fading in over 2 s.
+- Readouts beside the picture (src/synth8_hud.cpp in the pillarbox, when it has room for ~19 characters; setting
+  readouts): left = the right stick (diagram, the four pushes in %, who drives it: YOU / MUSIC / NEUTRAL), every live
+  setting with value, bar and neutral tick; right = preset, symmetry, shape / lightform, look / screen mode, style,
+  fire, music mode, beat lamp, level / bass / treble, the last moment (play::GetView).
+- Music script (performer.cpp): sections from absolute loudness (music::Frame level / bass_level - the normalised
+  bands re-level within seconds): breakdown = 0.5 s average ~5 dB under the 8 s one for 2 s (sparser, smaller);
+  drop = back to the pre-breakdown level on a beat after >= 4 s of breakdown (one-shot + preset + symmetry); phrase
+  = 32 beats and >= 8 s since the last choice (preset; every second one also look / style / shape). Pulse / size
+  follow the energy unless the right stick is used. logs\drop.wav (breakdown 16-26 s) exercises it.
+- Music motion (src/motion.cpp/.h; tripatron\src has an identical copy): ears - fullness 0..1 (loudness vs its own
+  slowly falling peak, share of busy bands, beats per 4 s), isolation per beat (the whole-signal level's dip since
+  the last beat: 6 dB = 0 .. 24 dB = 1), punch = strength x (0.3 + 0.7 isolation), accent = strength well above the
+  recent beats'. Hand - gestures orbit / figure eight / spiral / star / zigzag / roam, weighted by fullness band, a
+  new one after 16 beats + 6 s, on a band change held 2 s, at a breakdown (gentle) / drop (vigorous), or 20 s; size
+  0.07-0.33 screen widths and speed from the fullness. Strikes: isolated (isolation > 0.4, punch > ~0.45, >= 0.18 s
+  apart) or an accent in full music (1.2-2 s apart): a straight line from the cursor, 0.1-0.5 widths by punch +
+  fullness. performer.cpp steers the digital stick toward the Hand's point using the real cursor from RAM
+  (play::ReadCursor); a strike holds its direction until the cursor has gone its length. Vigour (Out::rush) =
+  Psychedelia cursorSpeed -> 1 (Colourspace has none: its Boost repeats the whole paint step and filled the trail
+  with one spot). Logs: "music: gesture X at frame N"; PERFORMER_LOG=1 traces twice a second. logs\contrast.wav
+  (isolated kick / snare in near-silence, then a loud full mix) exercises strikes and gestures.
