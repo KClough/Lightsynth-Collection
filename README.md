@@ -2,7 +2,30 @@
 
 Jeff Minter's light synthesisers, 1984 - 2005, on the PC - each one playing along to whatever music your PC plays.
 
-<!-- A personal introduction will go here. -->
+I am pleased to present here the latest in a series of projects aimed to bring life back into the classic games of
+Llamasoft with modern enhancements. This Lightsynth Collection brings together some of Jeff Minter's rarest and most
+exotic software for the first time since release in a package that respects and enhances the originals with some
+unique additions.
+
+The Lightsynths contained here are Psychedelia (1984, C64), ColourSpace (1985, Atari 800), Trip A Tron (1988, Atari
+ST), Atari Jaguar's VLM1 (1995) and XBOX360's legendary Neon (2005). As a bonus mode, we have added a Lightshow which
+mixes random, autoplaying effects from all five lightsynths, synced to any local music and with the ability to
+affect the output with your controller.
+
+All Lightsynths contain their original controls on the keyboard along with a controller interpretation. The
+original controls will give greatest control, but I believe the controller adaptation is good to play with in
+general and allows for a lot of expressivity. While VLM and Neon could react to music, the early Lightsynths were
+not designed with this in mind. This collection includes modes where these synths too will autoplay along to music,
+allowing you to affect their output in realtime or take over entirely if you wish.
+
+Where possible we've included docs and manuals so you can learn the real intricacies of the software. If you have
+any gaps in this collection, please get in touch and let me know.
+
+To enhance the look of the vintage synths, I have included my psychedelic CRT++ on by default, with enhancements for
+this collection. You can see the original look of the synths by turning this option off in any game, or tweak it to
+your liking.
+
+This project was coded by AI but curated by a human. Detailed notes from Claude follow:
 
 ## The light synths
 
