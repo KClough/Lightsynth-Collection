@@ -3,6 +3,10 @@ Jeff Minter's light synthesisers, 1984 - 2005, on the PC - each one playing alon
 
 Start LightsynthCollection.exe.
 
+The programs aren't code-signed, so the first time one starts Windows may say "Windows protected your PC" (unknown
+publisher): choose More info, then Run anyway. Or unblock the zip before unpacking it (right-click it, Properties,
+tick Unblock, OK) and no program will ask. The source is at https://github.com/jedeyesniv-art/Lightsynth-Collection.
+
   Left / Right (d-pad, stick, LB / RB)   choose
   A / Enter                              start
   X / H                                  the program's history card (Up / Down scroll)
