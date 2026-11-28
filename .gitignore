@@ -24,3 +24,5 @@ neon/generated/default/
 neon/generated/trimmed/
 *.bin
 *.xex
+# the original project brief (kept locally)
+Lightsynth project.txt
