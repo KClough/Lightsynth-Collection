@@ -81,7 +81,7 @@ repository if you'd rather build it yourself.
 
 ## Sources and thanks
 
-- The light synths are Jeff Minter's / Llamasoft's, included with the blessing of Jeff Minter and Giles.
+- The light synths are Jeff Minter's / Llamasoft's, included with permission.
 - mwenge's Llamasoft Source Code Project, https://mwenge.github.io/llamaSource/, made much of this possible:
   - Psychedelia and Colourspace: https://github.com/mwenge/psychedelia (commented disassembly; Colourspace in its
     COLORSPACE.md and src)
