@@ -74,6 +74,11 @@ it (or just its `Dashboards\Blades\dash.xex`) on the launcher's window. The laun
 
 Requirements: 64-bit Windows 10 or 11; for Neon a Direct3D 12 (or Vulkan) GPU; for the Lightshow Direct3D 11.
 
+**Windows SmartScreen**: the programs aren't code-signed, so the first time you start one Windows may say "Windows
+protected your PC" (unknown publisher). Choose **More info**, then **Run anyway**. You can also unblock the zip
+before unpacking it: right-click it, Properties, tick **Unblock**, OK. The source of every program is in this
+repository if you'd rather build it yourself.
+
 ## Sources and thanks
 
 - The light synths are Jeff Minter's / Llamasoft's, included with the blessing of Jeff Minter and Giles.
