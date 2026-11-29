@@ -208,8 +208,9 @@ if ($Public) {
         }
     }
     $zip = Join-Path (Split-Path $dist) "LightsynthCollection-$Version.zip"
-    if (Test-Path $zip) { Remove-Item -Force $zip }
-    Compress-Archive -Path $dist -DestinationPath $zip -CompressionLevel Optimal
+    # Not Compress-Archive: PowerShell 5.1 writes backslashed names, which Linux unzips as one flat mangled name each.
+    . (Join-Path $PSScriptRoot "zip_folder.ps1")
+    Write-ZipFolder $dist $zip
     $zmb = [math]::Round((Get-Item $zip).Length / 1MB, 1)
     "zipped $zip ($zmb MB)"
 }
