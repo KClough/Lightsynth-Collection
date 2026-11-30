@@ -79,6 +79,7 @@ struct Rec {
   uint32_t frame = 0, k = 0, tag = 0, target = 0;
   std::vector<uint8_t> px;  // 360 x 120 x 4
   vlm2::Local local;
+  std::vector<uint8_t> bank;  // version 2: the bank as it was (empty: take the firmware's)
 };
 
 static bool LoadRec(const fs::path& p, Rec& r) {
@@ -88,6 +89,11 @@ static bool LoadRec(const fs::path& p, Rec& r) {
   r.px.resize(360 * 120 * 4);
   const bool ok = fread(h, 4, 6, f) == 6 && h[0] == 0x43523256 && fread(r.px.data(), 1, r.px.size(), f) == r.px.size() &&
                   fread(r.local.b, 1, sizeof r.local.b, f) == sizeof r.local.b;
+  uint32_t n = 0;
+  if (ok && h[1] >= 2 && fread(&n, 4, 1, f) == 1 && n <= (1u << 20)) {
+    r.bank.resize(n);
+    if (fread(r.bank.data(), 1, n, f) != n) r.bank.clear();
+  }
   fclose(f);
   r.frame = h[2]; r.k = h[3]; r.tag = h[4]; r.target = h[5];
   return ok;
@@ -102,7 +108,7 @@ static int Records(const fs::path& dir, int only, const vlm2::Bank* bank) {
     const uint32_t f = r.frame, k = r.k;
     fr[f][k] = std::move(r);
   }
-  struct Score { int n = 0; double exact = 0, diff = 0; int maxd = 0; };
+  struct Score { int n = 0; double exact = 0, diff = 0; int maxd = 0; long changed = 0, wrong = 0; };
   std::map<int, Score> score;
   bool first_bad = true;
   for (auto& [f, ks] : fr) {
@@ -117,15 +123,23 @@ static int Records(const fs::path& dir, int only, const vlm2::Bank* bank) {
       std::vector<uint8_t> out = before.px, src = last.px;
       vlm2::Ctx ctx;
       ctx.m = after.local;
-      if (bank) { ctx.bank = bank->bytes.data(); ctx.bank_size = bank->bytes.size(); }
+      std::vector<uint8_t> live = before.bank;  // the routines may write it (2.3's textures)
+      if (!live.empty()) { ctx.bank = live.data(); ctx.bank_size = live.size(); }
+      else if (bank) { ctx.bank = bank->bytes.data(); ctx.bank_size = bank->bytes.size(); }
       const vlm2::Frame s{src.data(), 360}, d{out.data(), 360};
       bool have = true;
       if (routine == 5) vlm2::Feedback(ctx, s, d);
       else if (routine == 1 && variant == 2) vlm2::Layer(ctx, d);
+      else if (routine == 6) vlm2::Object(ctx, d);
       else have = false;
       const int id = routine * 100 + (routine == 1 ? variant : 0);
       if (!have || (only >= 0 && routine != only)) continue;
-      long exact = 0;
+      if (const char* dump = getenv("VLM2_DUMP")) {  // "frame:k" -> logs\vlm2_dump.bin (our 360 x 120 result)
+        unsigned df = 0, dk = 0;
+        if (sscanf(dump, "%u:%u", &df, &dk) == 2 && df == f && dk == k)
+          if (FILE* fp = fopen("logs/vlm2_dump.bin", "wb")) { fwrite(out.data(), 1, out.size(), fp); fclose(fp); }
+      }
+      long exact = 0, changed = 0, wrong = 0;
       double diff = 0;
       int maxd = 0;
       for (int y = 0; y < vlm2::kViewH; ++y)
@@ -133,6 +147,9 @@ static int Records(const fs::path& dir, int only, const vlm2::Bank* bank) {
           const uint8_t* p = &after.px[(y * 360 + x) * 4];
           const uint8_t* q = &out[(y * 360 + x) * 4];
           const int dd = abs(p[0] - q[0]) + abs(p[1] - q[1]) + abs(p[2] - q[2]);
+          const uint8_t* b = &before.px[(y * 360 + x) * 4];
+          if (p[0] != b[0] || p[1] != b[1] || p[2] != b[2]) ++changed;
+          if (dd) ++wrong;
           if (!dd) ++exact;
           else if (first_bad) {
             first_bad = false;
@@ -147,12 +164,15 @@ static int Records(const fs::path& dir, int only, const vlm2::Bank* bank) {
       sc.exact += exact / n;
       sc.diff += diff / (n * 3);
       sc.maxd = (std::max)(sc.maxd, maxd);
+      sc.changed += changed;
+      sc.wrong += wrong;
       ++sc.n;
     }
   }
   for (auto& [r, sc] : score)
-    printf("routine %d.%d: %d records, exact pixels %.2f%%, mean |diff| %.4f, max %d\n", r / 100, r % 100, sc.n,
-           sc.n ? 100 * sc.exact / sc.n : 0.0, sc.n ? sc.diff / sc.n : 0.0, sc.maxd);
+    printf("routine %d.%d: %d records, exact pixels %.2f%%, mean |diff| %.4f, max %d; wrong %ld of the %ld it changed\n",
+           r / 100, r % 100, sc.n, sc.n ? 100 * sc.exact / sc.n : 0.0, sc.n ? sc.diff / sc.n : 0.0, sc.maxd, sc.wrong,
+           sc.changed);
   if (score.empty()) printf("no records of the routines we have\n");
   return 0;
 }

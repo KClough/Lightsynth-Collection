@@ -104,6 +104,7 @@ constexpr uint32_t kEnvPtr = 0x806302CC;
 constexpr uint32_t kPeFrame = 0x80630238;     // the frame number VLMTick sends the renderer (mod 0x8000)
 constexpr uint32_t kParams = 0x8066557C;      // VLM parameters: 0 gain, 1/2 stick, 3 beat post, 5 beat detect
 constexpr uint32_t kBank = 0x80637EA0;        // VLM-2's built-in effect bank (descriptors are edited in place)
+constexpr uint32_t kBankSize = 0x2BB70;       // its size (vlm2test --list)
 constexpr uint32_t kAudio = 0x806302D0;       // audio buffer: scaled / raw / slew spectra, levels, envelopes
 constexpr uint32_t kPacket = 0x80665560;      // the comm packet VLMTick sends MPE2: target fb, audio, blob, frame|effect
 constexpr uint32_t kMailbox = 0x80700000;
@@ -114,7 +115,8 @@ constexpr int kRate = 48000, kPerField = 800;
 // 0x4DC bytes at the start of every routine image) comes back to $2030014E with the DMA idle before it loads each
 // record: hit 0 of a job is before the first record, hit k after record k-1 (whose tag is still at $201000BC).
 // r<pe_frame>_<k>.rec, little-endian header 'V2RC' version=1 pe_frame k tag target, then the target's 360x120x4
-// pixels and MPE2 DTRAM $20100000..+0x1000 as they are (big-endian).
+// pixels and MPE2 DTRAM $20100000..+0x1000 as they are (big-endian); version 2 adds the bank as it is then (u32 size,
+// bytes): the bank is state - routine 7 writes the shape streams routine 6 draws, 2.3 paints textures.
 static fs::path g_rec_dir;
 static uint32_t g_rec_frame = 0xFFFFFFFF;
 static int g_rec_k = 0;
@@ -133,10 +135,15 @@ static void RecordHook(int, uint32_t) {
   snprintf(name, sizeof name, "r%05u_%d.rec", frame, k);
   FILE* fp = _wfopen((g_rec_dir / name).c_str(), L"wb");
   if (!fp) return;
-  const uint32_t hdr[6] = {0x43523256, 1, frame, uint32_t(k), k ? tag : 0, target};
+  const uint32_t hdr[6] = {0x43523256, 2, frame, uint32_t(k), k ? tag : 0, target};
   fwrite(hdr, 4, 6, fp);
   fwrite(px, 1, 360 * 120 * 4, fp);
   fwrite(g_mpe2 + 0x100000, 1, 0x1000, fp);
+  const uint32_t bank_size = kBankSize;
+  const uint8_t* bank = Ptr(kBank, bank_size);
+  const uint32_t n = bank ? bank_size : 0;
+  fwrite(&n, 4, 1, fp);
+  if (n) fwrite(bank, 1, n, fp);
   fclose(fp);
 }
 

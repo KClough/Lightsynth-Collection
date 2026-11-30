@@ -356,4 +356,379 @@ void Layer(Ctx& ctx, const Frame& dst) {
   if (variant == 2) LayerTexture(ctx, dst);
 }
 
+// ---- the object (routine 6): soft thick lines along a shape stream
+namespace {
+
+// Multiply with a shift that may be negative (a left shift) - the MPE's mul >>rN.
+int32_t MulR(int32_t a, int32_t b, int sh) {
+  const int64_t p = int64_t(a) * int64_t(b);
+  if (sh >= 64) return p < 0 ? -1 : 0;
+  if (sh <= -64) return 0;
+  return int32_t(sh >= 0 ? p >> sh : int64_t(uint64_t(p) << -sh));
+}
+// The reciprocal with a zero guard (the routine returns at once for 0: mantissa 0, exponent 0 - e).
+int32_t RecipZ(const Local& m, int32_t x, int* e) {
+  if (x == 0) { *e = -*e; return 0; }
+  return Recip(m, x, e);
+}
+// RecipZ(x, e_in) shifted by its exponent - sub (sequenced: the exponent is only known after the call).
+int32_t RecipLs(const Local& m, int32_t x, int e_in, int sub) {
+  int e = e_in;
+  const int32_t r = RecipZ(m, x, &e);
+  return Ls(r, e - sub);
+}
+// 1 / sqrt ($20300E06): table guess at $201006B0 and two Newton steps (y * (3 - x y^2) / 2). *e in / out as Recip.
+int32_t InvSqrt(const Local& m, int32_t x, int* e) {
+  int32_t r2 = ((Msb(x) - *e + 1) & ~1);
+  const int32_t r7 = r2 + *e;
+  r2 >>= 1;
+  const int32_t r4 = int32_t(m.U32((0x201006B0u + uint32_t(As(x, r7 - 10))) & ~3u));
+  int32_t r6 = MulR(r4, x, r7);
+  r6 = 0x30000000 - MulR(r4, r6, 30);
+  const int32_t y1 = MulR(r6, r4, 29);
+  int32_t r0 = MulR(y1, x, r7);
+  r0 = MulR(y1, r0, 30);
+  *e = 0x1D + r2;
+  return MulR(y1, 0x30000000 - r0, 29);
+}
+// sqrt ($20300E60): x * (1 / sqrt x), the same table and steps. *e in / out.
+int32_t Sqrt(const Local& m, int32_t x, int* e) {
+  if (x == 0) return 0;
+  const int32_t b = Msb(x), r4 = b - *e;
+  const int32_t r3e = (r4 + 1) & ~1, r5 = r3e + *e;
+  const int32_t y0 = int32_t(m.U32((0x201006B0u + uint32_t(As(x, r5 - 10))) & ~3u));
+  int32_t r3 = MulR(y0, x, r5);
+  r3 = 0x30000000 - MulR(y0, r3, 30);
+  const int32_t y1 = MulR(r3, y0, 29);
+  int32_t r0 = MulR(y1, x, r5);
+  r0 = 0x30000000 - MulR(y1, r0, 30);
+  r0 = MulR(y1, r0, 29);
+  *e = 0x1D + (r3e >> 1) - r4;
+  return MulR(x, r0, b);
+}
+
+// A pixel as the routine holds it in a vector of four registers: the high halves (Y, Cr, Cb as Px, the fourth
+// byte << 8).
+struct Px4 { int16_t c[4]; };
+Px4 LoadZ(uint32_t w) {
+  const Px p = Load(w);
+  return {{p.c[0], p.c[1], p.c[2], int16_t((w & 0xFF) << 8)}};
+}
+int16_t MulHi(int32_t s, int16_t c) { return int16_t(uint32_t(int64_t(s) * c) << 2 >> 16); }  // mul_sv / mul_p >>#30
+
+struct Obj {
+  const Local* m;
+  int32_t pen, c30, d68;                // pen width << 16, the moving edge's limit, +-pen
+  int32_t x0, y0, x1, y1;               // the line, top point first (16.16)
+  int32_t slope, steep, dl, el, inv2, k;  // dx / dy, dy / |dx|, dx / len, dy / len, 1 / len^2, intensity scale
+  int32_t rx, ry;                       // 1 / the span in x / y (the colour's position along the line)
+  bool left;                            // the line goes left from the top
+  Px4 base, delta;                      // colour at the top point, bottom - top
+};
+
+// One run of n pixels of row y from x (16.16, whole pixels). r6: carried from run to run (see Segment).
+void ObjRun(const Obj& o, const Frame& dst, int32_t x, int32_t y, int n, int32_t& r6) {
+  const Local& m = *o.m;
+  const int32_t r25 = y - o.y0;
+  int32_t r19 = x - o.x0;
+  int32_t r24 = o.left ? o.x0 - x : x - o.x0;
+  const int32_t sgn = o.left ? -1 : 1;
+  r24 = Mul(o.steep, r24, 20) + o.y0;
+  r24 = Mul(o.dl, y - r24, 28);
+  int32_t r23 = -o.dl;
+  int32_t r0 = Mul(o.dl, o.steep >> 4, 28) * sgn;
+  const int32_t r3 = o.el;
+  if (o.slope == 0) { r24 = o.x0 - x; r0 = 0x10000; r23 = 0; }
+  int32_t r27 = int32_t(uint32_t(x) & 0xFFFF0000u);
+  const int32_t ryf = int32_t(uint32_t(o.ry) & 0xFFFF0000u);
+  int32_t r15 = Mul(o.rx, std::abs(o.x1 - r27 + o.d68), 15) + Mul(ryf, std::abs(o.y1 - y + o.pen), 15);
+  const int px0 = x >> 16, py = y >> 16;
+  for (int i = 0; i < n; ++i) {
+    const int32_t s24 = r24, s27 = r27;
+    int32_t r6n = Mul(r24, r6, 28) + r19;
+    int32_t r2 = Mul(r24, r23, 28);
+    int32_t r4 = Mul(o.x0 - r27, o.x0 - r27, 16);
+    const bool before = int64_t(r2) + r25 < 0;
+    r2 = Mul(r2 + r25, r2 + r25, 32);
+    r6 = Mul(r6n, r6n, 32);
+    int32_t a24 = std::abs(r24);
+    const bool outside = o.pen < a24;
+    r24 = o.pen - a24;
+    int32_t r5 = Mul(o.y0 - y, o.y0 - y, 16);
+    r6 = r2 + r6;
+    Px4 v7;
+    for (int c = 0; c < 4; ++c) v7.c[c] = MulHi(r15 >> 16, o.delta.c[c]);
+    int32_t r14 = o.d68;
+    enum { kDraw, kCap, kSkip } path;
+    if (before) path = kCap;
+    else if (outside) path = kSkip;
+    else {
+      r6 = Mul(o.inv2, r6, 16);
+      r4 = o.x1 - r27;
+      r14 += r4;
+      r5 = Mul(o.y1 - y, o.y1 - y, 16);
+      r4 = Mul(r4, r4, 16);
+      r14 = std::abs(r14);
+      path = r6 >= 0x3FFF ? kCap : kDraw;
+    }
+    if (path == kCap) {  // round end: the distance to the end point
+      const int32_t p2 = Mul(o.pen, o.pen, 16);
+      r4 = r4 + r5;
+      r14 = std::abs(o.x1 - r27 + o.d68);
+      if (p2 < r4) path = kSkip;
+      else {
+        int e = 16;
+        const int32_t sq = Sqrt(m, r4, &e);
+        r24 = o.pen - Ls(sq, e - 16);
+        path = kDraw;
+      }
+    }
+    if (path == kDraw) {
+      const int32_t t15 = o.y1 - y + o.pen;
+      r14 = Mul(o.rx, r14, 15);
+      const int32_t r15n = Mul(ryf, t15, 15);
+      for (int c = 0; c < 4; ++c) v7.c[c] = int16_t(o.base.c[c] + v7.c[c]);
+      const uint32_t old = Get(dst, px0 + i, py);
+      const Px d = Load(old);
+      const int32_t r31 = Mul(o.k, int32_t(uint32_t(uint16_t(v7.c[3])) << 16), 29);
+      const int32_t a = Mul(r31, r24, 16);
+      Px out;
+      for (int c = 0; c < 3; ++c) out.c[c] = int16_t(d.c[c] + MulHi(a >> 16, int16_t(v7.c[c] - d.c[c])));
+      Put(dst, px0 + i, py, Store(out, old));
+      r15 = r14 + r15n;
+    }
+    r24 = s24 - r0;
+    r27 = s27 + 0x10000;
+    r19 += 0x10000;
+    r6 = r3;
+  }
+}
+
+// One line from shape point a to b (x << 16 | y, shape units): placed, its colours, then drawn row by row in bands.
+void Segment(Ctx& ctx, const Frame& dst, uint32_t wa, uint32_t wb) {
+  Local& m = ctx.m;
+  Obj o;
+  o.m = &m;
+  const uint32_t style = m.U32(kRec + 0x14);
+  int32_t pen = int32_t(style & 0xFF);
+  const int32_t k0 = int32_t(style >> 2);
+  const int32_t t20 = int32_t(m.U32(0x20100C10)), t21 = int32_t(m.U32(0x20100C14));
+  const int32_t t22 = int32_t(m.U32(0x20100C18)), t23 = int32_t(m.U32(0x20100C1C));
+  const uint32_t centre = m.U32(kRec);
+  auto place = [&](uint32_t w, int32_t* X, int32_t* Y) {
+    const int32_t py = int32_t(w << 16) >> 16, pxx = int32_t(w) >> 16;
+    *Y = Mul(t22, py, 14) + Mul(t23, pxx, 14);
+    *X = Mul(t20, py, 14) + Mul(t21, pxx, 14);
+    *X += int32_t(centre & 0xFFFF0000u);
+    *Y += int32_t(centre << 16);
+  };
+  int32_t r8, r9, r10, r11;
+  place(wa, &r8, &r9);
+  place(wb, &r10, &r11);
+  const uint32_t half = m.U32(0x2010003C);
+  r9 = Mul(int32_t(half & 0xFFFF), r9, 16); r11 = Mul(int32_t(half & 0xFFFF), r11, 16);
+  r8 = Mul(int32_t(half >> 16), r8, 16); r10 = Mul(int32_t(half >> 16), r10, 16);
+  const bool swapped = r11 < r9;
+  if (swapped) { std::swap(r8, r10); std::swap(r9, r11); }
+  o.x0 = r8; o.y0 = r9; o.x1 = r10; o.y1 = r11;
+  int32_t dy = r11 - r9;
+  if (dy < 0x100) dy = 0x100;
+  int32_t dx = r10 - r8;
+  if (std::abs(dx) < 0x100) dx = 0x100;
+  r8 >>= 16; r9 >>= 16; r10 >>= 16;
+  o.left = dx < 0;
+  o.c30 = int32_t(uint32_t(o.left ? r10 - pen : r10 + pen) << 16);
+  // colours: base at the top point, delta to the bottom one
+  const Px4 c1 = LoadZ(m.U32(kRec + 8)), c2 = LoadZ(m.U32(kRec + 12));
+  o.base = swapped ? c2 : c1;
+  const Px4& other = swapped ? c1 : c2;
+  for (int c = 0; c < 4; ++c) o.delta.c[c] = int16_t(other.c[c] - o.base.c[c]);
+  o.rx = o.ry = 0;
+  {
+    const int32_t adx = std::abs(dx);
+    int e = 0;
+    if (dy > adx) {
+      const int32_t q = int32_t(uint32_t(dy) >> 16) + 1 + (pen << 1);
+      const int32_t r = RecipZ(m, q, &e);
+      o.ry = Ls(r, e - 29);
+    } else {
+      const int32_t q = int32_t(uint32_t(adx) >> 16) + 1 + (pen << 1);
+      const int32_t r = RecipZ(m, q, &e);
+      o.rx = Ls(r, e - 29);
+    }
+  }
+  const int32_t invdy = RecipLs(m, dy, 16, 20);
+  int32_t rows = int32_t(uint32_t(dy) >> 16);           // rows to draw (+ the pen above and below)
+  const int32_t main_rows = 1 + int32_t(uint32_t(dy) >> 16);
+  int32_t len2 = Mul(dx, dx, 32) + Mul(dy, dy, 32);     // length^2
+  o.slope = Mul(dx, invdy, 20);
+  int e = 0;
+  int32_t is = InvSqrt(m, len2, &e);
+  is = Ls(is, e - 0x1C);
+  o.dl = Mul(dx, is, 16);
+  o.el = Mul(dy, is, 16);
+  o.steep = Mul(RecipLs(m, std::abs(dx), 16, 20), dy, 16);
+  o.k = Mul(RecipLs(m, pen, 0, 16), k0, 16);
+  rows += 2 * pen;
+  if (o.steep == 0) { o.steep |= 0x100; o.dl = o.left ? -0x10000000 : 0x10000000; }
+  if (o.slope == 0) o.el = 0x10000000;
+  pen <<= 16;
+  o.pen = pen;
+  o.d68 = o.left ? -pen : pen;
+  m.Set(0x20100D68, uint32_t(o.d68));
+  int32_t r12 = int32_t(uint32_t(r8) << 16), r13 = int32_t(uint32_t(r9) << 16);
+  if (!(len2 > 0)) len2 = 1;
+  o.inv2 = RecipLs(m, len2, 0, 30);
+  const int32_t a1 = Mul(pen, std::abs(o.dl), 27);
+  r10 = r12 + pen;
+  r12 -= pen;
+  r13 -= pen;
+  int32_t cap_rows = int32_t(uint32_t(a1) >> 16) + 1;  // r23
+  r10 += 0x10000;
+  m.Set(0x20100C20, uint32_t(o.x0));
+  m.Set(0x20100C24, uint32_t(o.y0));
+  // bands
+  const int32_t per = int32_t(m.U32(0x20100020)), stride = int32_t(m.U32(0x20100024));
+  const int32_t idx = int32_t(m.U32(0x2010018C));
+  const uint32_t rr = m.U32(0x20100034);
+  const int32_t first = int32_t(rr & 0xFFFF), last = int32_t(rr >> 16);
+  const int32_t step = int32_t(uint32_t(per) * uint32_t(stride)), base_row = int32_t(uint32_t(per) * uint32_t(idx));
+  const uint32_t xr = m.U32(0x20100030);
+  const int32_t xmax = int32_t(uint32_t(int32_t(xr) >> 16) << 16), xmin = int32_t(xr << 16);
+  for (int32_t band = 0;; ++band) {
+    int32_t bs = int32_t(uint32_t(step) * uint32_t(band)) + base_row, be = bs + per;
+    const int32_t top = r13 >> 16, end = rows + top + 1;
+    bool next = false;
+    if (be < first) next = true;
+    else {
+      if (!(first < bs)) bs = first;
+      if (bs >= last) return;
+      if (be - last > 0) be = last;
+      if (bs >= end) return;
+      if (top >= be) next = true;
+    }
+    if (!next) {
+      int32_t over = be < end ? be - end : 0;
+      int32_t skip, r1;
+      if (bs - top < 0) { skip = 0; r1 = over; }
+      else { skip = bs - top; r1 = over - skip; }
+      int32_t c23 = cap_rows, m25 = main_rows, n19 = rows, e10 = r10, e12 = r12, y13 = r13;
+      // The pixel loop's along-the-line term starts each run from dy / len - except the band's first run, which
+      // starts from the row count (the N501 does it so; it only moves the first pixel's colour position).
+      int32_t r6 = rows;
+      int32_t r3 = 0, r2 = skip;
+      const bool ge1 = c23 >= skip;
+      c23 -= skip;
+      const bool ge2 = m25 >= skip;
+      m25 -= skip;
+      if (!ge1) r3 = int32_t(uint32_t(o.slope) * uint32_t(c23));
+      if (!ge2) {
+        r2 += m25;
+        const int32_t r30 = Mul(pen, o.dl, 27);
+        if (!o.left) e10 += r30; else e12 += r30;
+      }
+      r2 = int32_t(uint32_t(o.slope) * uint32_t(r2));
+      if (!o.left) { e10 += r2; e12 -= r3; } else { e12 += r2; e10 -= r3; }
+      y13 += int32_t(uint32_t(skip) << 16);
+      e10 = e10 >= 0 ? e10 + 0x10000 : -(std::abs(e10) + 0x10000);
+      n19 += r1;
+      if (!o.left) { if (e10 > o.c30) e10 = o.c30; }
+      else { if (e12 < o.c30) e12 = o.c30; }
+      for (;;) {
+        int32_t L = e12, R = e10;
+        if (!(R < xmin) && !(L >= xmax)) {
+          if (L < xmin) L = xmin;
+          if (!(R < xmax)) R = xmax;
+          if (R - L > 0) {
+            int32_t left = (R - L) >> 16;
+            L = int32_t(uint32_t(L) & 0xFFFF0000u);
+            do {
+              left -= 32;
+              const int n = left < 0 ? 32 + left + 1 : 32;
+              ObjRun(o, dst, L, y13, n, r6);
+              L += n << 16;
+            } while (left >= 0);
+          }
+        }
+        // the edges move on: the leading one by the slope, the trailing one too once the cap rows are done
+        const bool ge = c23 >= 0;
+        --c23;
+        if (!o.left) {
+          if (!ge) e12 += o.slope;
+          e10 += o.slope;
+          if (!(e10 < o.c30)) e10 = o.c30;
+        } else {
+          if (!ge) e10 += o.slope;
+          e12 += o.slope;
+          if (!(e12 > o.c30)) e12 = o.c30;
+        }
+        y13 += 0x10000;
+        if (--n19 < 0) break;
+      }
+    }
+    if (stride == 0) return;
+  }
+}
+
+}  // namespace
+
+void Object(Ctx& ctx, const Frame& dst) {
+  Local& m = ctx.m;
+  m.Set(0x20100D70, 0);
+  int32_t c, s;
+  SinCos(m.U32(kRec + 0x18), &c, &s);
+  const uint32_t size = m.U32(kRec + 0x10);
+  const int32_t sx = int32_t(size << 6) >> 14, sy = int32_t(size << 22) >> 14;
+  m.Set(0x20100C10, uint32_t(Mul(sx, c, 16)));
+  m.Set(0x20100C14, uint32_t(Mul(sy, -s, 16)));
+  m.Set(0x20100C18, uint32_t(Mul(sx, s, 16)));
+  m.Set(0x20100C1C, uint32_t(Mul(sy, c, 16)));
+  const uint32_t bank_addr = m.U32(0x20100194);
+  const uint32_t off = m.U32(kRec + 0x1C);
+  auto word = [&](uint32_t i) -> uint32_t {
+    const size_t p = size_t(off) + 4 * size_t(i);
+    if (!ctx.bank || p + 4 > ctx.bank_size) return 0x80000001u;  // past the bank: end
+    const uint8_t* b = ctx.bank + p;
+    return uint32_t(b[0]) << 24 | uint32_t(b[1]) << 16 | uint32_t(b[2]) << 8 | b[3];
+  };
+  constexpr uint32_t kNone = 0x80808080u;
+  uint32_t i = 0, prev = kNone;
+  for (int guard = 0; guard < 1 << 20; ++guard) {
+    const uint32_t w = word(i);
+    if ((w >> 16) != 0x8000) {
+      if (prev != kNone) { Segment(ctx, dst, prev, w); prev = kNone; continue; }  // then the same point again as a move
+      prev = w;
+      ++i;
+      continue;
+    }
+    ++i;
+    switch (w & 15) {
+      case 0: case 5:  // style (record word 5's high half)
+        m.Set(kRec + 0x14, word(i) << 16 | (m.U32(kRec + 0x14) & 0xFFFF));
+        ++i; prev = kNone; break;
+      case 2: prev = kNone; break;  // pen up
+      case 3: m.Set(kRec + 8, word(i)); ++i; break;
+      case 4: m.Set(kRec + 12, word(i)); m.Set(kRec + 8, word(i + 1)); i += 2; break;
+      case 6: {  // a 16-colour palette from the bank
+        const uint32_t a = word(i) - bank_addr;
+        for (uint32_t k = 0; k < 16; ++k) {
+          const size_t p = size_t(a) + 4 * k;
+          uint32_t v = 0;
+          if (ctx.bank && p + 4 <= ctx.bank_size)
+            v = uint32_t(ctx.bank[p]) << 24 | uint32_t(ctx.bank[p + 1]) << 16 | uint32_t(ctx.bank[p + 2]) << 8 | ctx.bank[p + 3];
+          m.Set(0x20100D80 + 4 * k, v);
+        }
+        ++i; prev = kNone; break;
+      }
+      case 7:
+        m.Set(kRec + 8, m.U32(0x20100D80 + 4 * ((w >> 8) & 15)));
+        m.Set(kRec + 12, m.U32(0x20100D80 + 4 * ((w >> 12) & 15)));
+        break;
+      case 8: m.Set(0x20100D70, m.U32(0x20100D70) + uint32_t(int32_t(w << 16) >> 20)); break;
+      case 9: m.Set(0x20100D70, word(i)); ++i; break;
+      default: return;  // 1: end
+    }
+  }
+}
+
 }  // namespace vlm2

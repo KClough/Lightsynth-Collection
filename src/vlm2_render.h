@@ -40,4 +40,8 @@ void Feedback(Ctx& ctx, const Frame& src, const Frame& dst);
 // mapped with quadratic steps, keyed into the frame by its own brightness.
 void Layer(Ctx& ctx, const Frame& dst);
 
+// Record type 0071, routine 6: the object - the shape stream at bank offset word 7 (points, pen up, colours: what
+// routine 7 builds, or a built-in shape) drawn as soft round-ended lines, coloured from word 2 to word 3 along each.
+void Object(Ctx& ctx, const Frame& dst);
+
 }  // namespace vlm2
