@@ -17,6 +17,7 @@
 //          [--effect=E] [--seconds=S] [--every=N] [--raw] [--width=176|180]    record every Nth frame for S seconds
 //          [--survey[=A-B]] [--warm=2.5]                                         one frame per effect + contact sheets
 //          [--press=F:a|b|start|nuon|l|r|up|down|left|right|cup|cdown|cleft|cright[:len]] (fields after start)
+//          [--mpe3] [--vbeat] [--stick=X,Y] [--post=N]  controller dumps; tests: hold the stick, a beat post every N fields
 //          [--verbose]
 // Output: BMPs (+ .ycc raw 176x120x4 YCrCb with --raw), frames.csv (frame, field, effect, gain, beat params).
 #define WIN32_LEAN_AND_MEAN
@@ -161,6 +162,108 @@ static void RegHook(int, uint32_t pc) {
   printf("\n");
 }
 
+// ---- --mpe3: the controller's (MPE3, the PE's C code) inputs and outputs, for the native controller / analysis.
+// VLMTick calls the controller ($805D94D8: analysis $805D910E, then the effect's parameter program on its
+// descriptor, in place in the bank) once per frame. m<pe_frame>.m3 (pe_frame = [$80630238] at entry, i.e. the frame
+// before the one this job sends), little-endian header:
+//   'V2M3' version=1 pe_frame effect desc_offset nrec clockA clockB r0 r1 r2 (the controller's arguments)
+// then twice (at entry, at return $805D8C96) the machine's big-endian bytes: PE data $80630220..$806302D0 (0xB0) |
+// audio buffer $806302D0 (0x800) | VLM bss $80665560 (0x1A0) | the descriptor nrec*64.
+// clockA / clockB: what the clock returned to the two beat channels ($805D8E6E's call; hook at its return $805D8EA2).
+constexpr uint32_t kM3Data = 0x80630220, kM3DataN = 0xB0, kM3Bss = 0x80665560, kM3BssN = 0x1A0;
+static fs::path g_m3_dir;
+static std::vector<uint8_t> g_m3_in;
+static uint32_t g_m3_hdr[12];
+static int g_m3_clocks = 0;
+static void M3Blocks(std::vector<uint8_t>& out, uint32_t desc, uint32_t nrec) {
+  auto block = [&](uint32_t a, size_t n) {
+    const uint8_t* q = Ptr(a, n);
+    if (q) out.insert(out.end(), q, q + n);
+    else out.insert(out.end(), n, 0);
+  };
+  block(kM3Data, kM3DataN);
+  block(0x806302D0, 0x800);
+  block(kM3Bss, kM3BssN);
+  block(0x80637EA0 + desc, nrec * 64);
+}
+static void M3Entry(int, uint32_t) {
+  uint32_t r[32] = {};
+  if (g_get_regs) g_get_regs(3, r);
+  const uint32_t bank = 0x80637EA0, eff = Rd(0x80630228), et = Rd(bank + 0x14), desc = Rd(bank + et + eff * 16);
+  uint32_t nrec = 0;
+  while (nrec < 32 && Rd(bank + desc + nrec * 64 + 60) != 0x800000FF) ++nrec;
+  const uint32_t h[12] = {0x334D3256, 1, Rd(0x80630238), eff, desc, nrec, 0, 0, r[0], r[1], r[2], 0};
+  memcpy(g_m3_hdr, h, sizeof h);
+  g_m3_clocks = 0;
+  g_m3_in.clear();
+  M3Blocks(g_m3_in, desc, nrec);
+}
+static void M3Clock(int, uint32_t) {
+  uint32_t r[32] = {};
+  if (g_get_regs) g_get_regs(3, r);
+  if (g_m3_clocks < 2) g_m3_hdr[6 + g_m3_clocks] = r[0];
+  ++g_m3_clocks;
+}
+static void M3Exit(int, uint32_t) {
+  if (g_m3_in.empty()) return;
+  std::vector<uint8_t> out;
+  M3Blocks(out, g_m3_hdr[4], g_m3_hdr[5]);
+  char name[32];
+  snprintf(name, sizeof name, "m%05u.m3", g_m3_hdr[2]);
+  if (FILE* fp = _wfopen((g_m3_dir / name).c_str(), L"wb")) {
+    fwrite(g_m3_hdr, 4, 11, fp);
+    fwrite(g_m3_in.data(), 1, g_m3_in.size(), fp);
+    fwrite(out.data(), 1, out.size(), fp);
+    fclose(fp);
+  }
+  g_m3_in.clear();
+}
+
+// ---- --vbeat: VLMBeat ($805D84DC: beat detectors, AGC, auto change), once per call, all into vbeat.bin. Each
+// record, little-endian: 'V2VB' args[3] (level A, level B, total) nclocks clocks[16] (what the PE clock returned,
+// in order: hooks at the return of each clock call in VLMBeat and its effect picker), then the PE data block
+// ($80630220, 0xB0) + VLM bss ($80665560, 0x1A0) at entry and as VLMBeat left them (taken at the next hook - the
+// controller's entry or VLMBeat's next call - since its exit has no block start of its own).
+static FILE* g_vb = nullptr;
+static bool g_vb_open = false;
+static uint32_t g_vb_hdr[21];
+static std::vector<uint8_t> g_vb_in;
+static void VbState(std::vector<uint8_t>& out) {
+  out.clear();
+  for (auto [a, n] : {std::pair<uint32_t, size_t>{kM3Data, kM3DataN}, {kM3Bss, kM3BssN}}) {
+    const uint8_t* q = Ptr(a, n);
+    if (q) out.insert(out.end(), q, q + n);
+    else out.insert(out.end(), n, 0);
+  }
+}
+static void VbFlush() {
+  if (!g_vb_open || !g_vb) return;
+  std::vector<uint8_t> out;
+  VbState(out);
+  fwrite(g_vb_hdr, 4, 21, g_vb);
+  fwrite(g_vb_in.data(), 1, g_vb_in.size(), g_vb);
+  fwrite(out.data(), 1, out.size(), g_vb);
+  g_vb_open = false;
+}
+static void VbEntry(int, uint32_t) {
+  VbFlush();
+  uint32_t r[32] = {};
+  if (g_get_regs) g_get_regs(3, r);
+  memset(g_vb_hdr, 0, sizeof g_vb_hdr);
+  g_vb_hdr[0] = 0x42563256;
+  g_vb_hdr[1] = r[0]; g_vb_hdr[2] = r[1]; g_vb_hdr[3] = r[2];
+  VbState(g_vb_in);
+  g_vb_open = true;
+}
+static void VbClock(int, uint32_t) {
+  if (!g_vb_open) return;
+  uint32_t r[32] = {};
+  if (g_get_regs) g_get_regs(3, r);
+  if (g_vb_hdr[4] < 16) g_vb_hdr[5 + g_vb_hdr[4]] = r[0];
+  ++g_vb_hdr[4];
+}
+static void VbAtTick(int, uint32_t) { VbFlush(); }
+
 // ---- pictures
 static void YccToRgb(uint8_t Y, uint8_t Cr, uint8_t Cb, uint8_t rgb[3]) {
   auto cl = [](double v) { return v < 0 ? 0.0 : v > 1 ? 1.0 : v; };
@@ -203,8 +306,10 @@ struct Opts {
   // 400000 rounds a field: VLM-2 finishes a frame every 3 fields (20 fps, its pace on the N501); the core's
   // default (200000, for Tempest 3000) gave every 4.
   double seconds = 10, warm = 2.5, rounds = 400000;
-  bool survey = false, raw = false, state = false, records = false;
+  bool survey = false, raw = false, state = false, records = false, mpe3 = false, vbeat = false;
   uint32_t reghook = 0;
+  int stick_x = 0, stick_y = 0, post_every = 0;  // tests: the analog stick (parameters 1 / 2), beat posts
+  bool stick = false;
   int survey_a = 0, survey_b = -1;
   std::vector<Press> presses;
 };
@@ -354,6 +459,8 @@ struct Rec {
       if (field >= p.field && field < p.field + p.len) b |= p.mask;
     g_buttons = b;
     if (g_verbose && (field < 3 || field % 600 == 0)) fprintf(stderr, "vlm2rec: field %d\n", field);
+    if (o.stick) { Wr(kParams + 4, uint32_t(o.stick_x)); Wr(kParams + 8, uint32_t(o.stick_y)); }
+    if (o.post_every && field % o.post_every == 0) Wr(kParams + 12, Rd(kParams + 12) | 3);  // as VLMBeat posts
     run();
     Mailbox();
     ++field;
@@ -499,6 +606,10 @@ int wmain(int argc, wchar_t** wargv) {
     else if (Arg(a.c_str(), "--raw", v)) o.raw = true;
     else if (Arg(a.c_str(), "--state", v)) o.state = true;
     else if (Arg(a.c_str(), "--records", v)) o.records = o.state = true;
+    else if (Arg(a.c_str(), "--mpe3", v)) o.mpe3 = true;
+    else if (Arg(a.c_str(), "--vbeat", v)) o.vbeat = true;
+    else if (Arg(a.c_str(), "--stick", v)) o.stick = sscanf(v.c_str(), "%d,%d", &o.stick_x, &o.stick_y) == 2;
+    else if (Arg(a.c_str(), "--post", v)) o.post_every = atoi(v.c_str());
     else if (Arg(a.c_str(), "--reghook", v)) o.reghook = uint32_t(strtoul(v.c_str(), nullptr, 16));
     else if (Arg(a.c_str(), "--verbose", v)) g_verbose = true;
     else if (Arg(a.c_str(), "--survey", v)) {
@@ -604,13 +715,29 @@ int wmain(int argc, wchar_t** wargv) {
     if (o.effect >= 0 && !r.GoTo(o.effect)) return 1;
     const int start = r.field, end = start + int(o.seconds * 60);
     int k = 0;
-    if (o.records || o.reghook) {
-      auto hook = (void (*)(int, uint32_t, void (*)(int, uint32_t)))GetProcAddress(dll, "nuance_set_pc_hook");
+    if (o.records || o.reghook || o.mpe3 || o.vbeat) {
+      auto hook = (void (*)(int, uint32_t, void (*)(int, uint32_t)))GetProcAddress(dll, "nuance_add_pc_hook");
       g_get_regs = (void (*)(int, uint32_t*))GetProcAddress(dll, "nuance_get_regs");
-      if (!hook || !g_get_regs) { fprintf(stderr, "vlm2rec: --records / --reghook need a core with nuance_set_pc_hook\n"); return 1; }
-      g_rec_dir = o.out;
+      if (!hook || !g_get_regs) {
+        fprintf(stderr, "vlm2rec: --records / --reghook / --mpe3 need a core with nuance_add_pc_hook\n");
+        return 1;
+      }
+      g_rec_dir = g_m3_dir = o.out;
       if (o.reghook) hook(2, o.reghook, RegHook);
-      else hook(2, 0x2030014E, RecordHook);
+      else if (o.records) hook(2, 0x2030014E, RecordHook);
+      if (o.mpe3) {
+        hook(3, 0x805D94D8, M3Entry);
+        hook(3, 0x805D8EA2, M3Clock);
+        hook(3, 0x805D8C96, M3Exit);
+      }
+      if (o.vbeat) {
+        g_vb = _wfopen((o.out / "vbeat.bin").c_str(), L"wb");
+        hook(3, 0x805D84DC, VbEntry);
+        hook(3, 0x805D94D8, VbAtTick);
+        for (uint32_t a : {0x805D85E0u, 0x805D862Cu, 0x805D8644u, 0x805D8684u, 0x805D881Au, 0x805D88A4u, 0x805D8478u,
+                           0x805D84A8u, 0x805D8904u, 0x805D8930u, 0x805D896Au})
+          hook(3, a, VbClock);
+      }
     }
     while (r.field < end) {
       if (!r.Step()) continue;
@@ -628,6 +755,7 @@ int wmain(int argc, wchar_t** wargv) {
   }
   printf("saved %d frames to %s (%d VLM-2 frames in %d fields)\n", saved, U8(o.out).c_str(), r.frames, r.field);
   if (r.csv) fclose(r.csv);
+  if (g_vb) fclose(g_vb);
   fflush(stdout);
   fflush(stderr);
   TerminateProcess(GetCurrentProcess(), 0);  // the core's worker threads

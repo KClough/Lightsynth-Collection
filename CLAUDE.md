@@ -329,6 +329,23 @@ Edit / Write tools: Python edit scripts in shell heredocs have turned "\n" in C+
   palette entries (record words 4-11: RGB nibbles through the matrix at $20100E00), then dispatch $20100DF0 entry 2:
   8 nested square rings into a new 16 x 16 bank texture (word 1) from the source texture (word 0), each from black
   by an audio level (entries 0 / 1 unused, not modelled). All 152 effects now use only exact routines.
+- The controller (MPE3 side; src/vlm2_control.*): VLMTick ($805D8B3C) runs it once per frame BEFORE it copies the
+  new window in (so the analysis works on the last tick's samples): ControllerTick = stick dead zone (|v| <= 0x13),
+  Analyse (slew copy +0x400; 7 bands from Firmware::bands - bins [lo, hi) weighted by bin number, mean, gain, then
+  attack / decay envelopes and levels; the overall envelope: up by rate, down by 4 x rate, > 0x1FFF -> 0x3FFF; two
+  beat channels $805D8E6E fed by parameter 3's bits), clear parameter 3 and the beat flag, then the program's 13
+  ops on the descriptor in the bank (modes 0 / 1 / 3 per dest; ops 1, 5, 6 add to the whole word whatever the mode,
+  op 9 / op 10 without bit 17 add to the half). Quirks kept: a channel's first edge does flags |= ~6; op 10's >> 6
+  applies to both forms; op 4 = mean * (0x7FFFFF / (peak >> 16 + 1)) [* (peak >> 19) when peak >> 16 <= 7] >> 23.
+  The PE's divide: signed, truncating, x / 0 = 0. VlmBeat ($805D84DC) = both beat detectors + tempo lock + the AGC
+  + the auto change (mode 1 power random, 2 time random; picker $805D8442) + the post into parameter 3.
+- Controller oracle: vlm2rec --mpe3 (m<frame>.m3: PE data $80630220 0xB0 + audio 0x800 + bss $80665560 0x1A0 +
+  the descriptor, at the controller's entry and return, + the clock the beat channels read) and --vbeat
+  (vbeat.bin: every VLMBeat call, its args, the clocks it read, data + bss before / after); tests --stick=X,Y
+  (parameters 1 / 2 held), --post=N (parameter 3 |= 3 every N fields, as VLMBeat posts). Our Nuance copy now has
+  nuance_add_pc_hook (up to 32 hooks). vlm2test --mpe3=<dir> --firmware= and --vbeat=<file> score each call on its
+  own and chained (our state carried). Private\VLM2\tools\m3.py prints a dump's in -> out. logs\m3sweep.sh: every
+  effect 1.5 s with stick + posts.
 
 ## The 8-bit light synths (psychedelia.exe / colourspace.exe)
 - src/synth8_main.cpp: one program, the title from its file name (one object library synth8, two targets with

@@ -8,6 +8,8 @@
 //     baseline the real routines improve on).
 //   vlm2test --records=<dir> [--routine=N] [--firmware=]: each record of our routines against the dumps (see Records)
 //   vlm2test --chain=<dir> [--out=<dir>]: whole frames by our renderer alone, against the N501's (see Chain)
+//   vlm2test --mpe3=<dir> --firmware=: the controller against vlm2rec --mpe3 dumps (see Mpe3)
+//   vlm2test --vbeat=<vbeat.bin>: VLMBeat against vlm2rec --vbeat (see Vbeat)
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <algorithm>
@@ -18,6 +20,7 @@
 #include <string>
 
 #include "vlm2_bank.h"
+#include "vlm2_control.h"
 #include "vlm2_firmware.h"
 #include "vlm2_render.h"
 #include "vlm2_state.h"
@@ -355,6 +358,231 @@ static int Records(const fs::path& dir, int only, const vlm2::Bank* bank) {
   return 0;
 }
 
+// --mpe3=<dir> --firmware=: the controller (src/vlm2_control) against vlm2rec --mpe3 dumps (m<frame>.m3: the PE's
+// data block, audio buffer, VLM bss and the effect's descriptor at the controller's entry and at its return). Each
+// dump on its own (in -> out), then chained: our state carried from the first dump, only what comes from outside the
+// controller taken from each (the samples VLMTick copies in, the beat post, the clock, the stick).
+struct M3 {
+  uint32_t h[11] = {};
+  std::vector<uint8_t> in, out;
+  static constexpr size_t kD = 0, kA = 0xB0, kB = 0xB0 + 0x800, kDesc = 0xB0 + 0x800 + 0x1A0;
+  static uint32_t W(const std::vector<uint8_t>& v, size_t o) { return vlm2::Be32(&v[o]); }
+};
+static bool LoadM3(const fs::path& p, M3& m) {
+  FILE* fp = _wfopen(p.c_str(), L"rb");
+  if (!fp) return false;
+  bool ok = fread(m.h, 4, 11, fp) == 11 && m.h[0] == 0x334D3256 && m.h[5] <= 32;
+  const size_t n = M3::kDesc + m.h[5] * 64;
+  m.in.resize(n);
+  m.out.resize(n);
+  ok = ok && fread(m.in.data(), 1, n, fp) == n && fread(m.out.data(), 1, n, fp) == n;
+  fclose(fp);
+  return ok;
+}
+static void FromM3(vlm2::Control& c, const std::vector<uint8_t>& v) {
+  for (int i = 0; i < 512; ++i) c.audio[i] = int32_t(M3::W(v, M3::kA + i * 4));
+  c.beat_flag = M3::W(v, 0x24);
+  for (int k = 0; k < 2; ++k)
+    for (int i = 0; i < 11; ++i) c.chan[k].w[i] = int32_t(M3::W(v, 0x48 + k * 0x2C + i * 4));
+  c.slew_rate = int32_t(M3::W(v, 0xA0));
+  c.preset = int32_t(M3::W(v, 0xA4));
+  c.beat_cfg = M3::W(v, 0xA8);
+  c.beat_post = M3::W(v, M3::kB + 0x28);
+  c.beat_mode = M3::W(v, M3::kB + 0x30);
+}
+// Differences between our controller (c, desc) and a dump's out; prints the first few. Returns the count.
+static int CompareM3(const vlm2::Control& c, const std::vector<uint8_t>& desc, const M3& m, bool print) {
+  vlm2::Control r;
+  FromM3(r, m.out);
+  int bad = 0;
+  auto diff = [&](const char* what, int i, uint32_t ours, uint32_t theirs) {
+    if (ours == theirs) return;
+    if (print && bad < 12) printf("    %s[%d] ours %08x, PE %08x\n", what, i, ours, theirs);
+    ++bad;
+  };
+  for (int i = 0; i < 512; ++i) diff("audio", i, uint32_t(c.audio[i]), uint32_t(r.audio[i]));
+  for (int k = 0; k < 2; ++k)
+    for (int i = 0; i < 11; ++i) diff(k ? "beatB" : "beatA", i, uint32_t(c.chan[k].w[i]), uint32_t(r.chan[k].w[i]));
+  diff("slew_rate", 0, uint32_t(c.slew_rate), uint32_t(r.slew_rate));
+  diff("preset", 0, uint32_t(c.preset), uint32_t(r.preset));
+  diff("beat_cfg", 0, c.beat_cfg, r.beat_cfg);
+  diff("beat_post", 0, c.beat_post, r.beat_post);
+  diff("beat_flag", 0, c.beat_flag, r.beat_flag);
+  for (size_t i = 0; i < desc.size() / 4; ++i)
+    diff("desc", int(i), vlm2::Be32(&desc[i * 4]), M3::W(m.out, M3::kDesc + i * 4));
+  return bad;
+}
+static int Mpe3(const fs::path& dir, const vlm2::Firmware& fw, const vlm2::Bank& bank) {
+  std::vector<fs::path> files;
+  for (auto& e : fs::directory_iterator(dir))
+    if (e.path().extension() == ".m3") files.push_back(e.path());
+  std::sort(files.begin(), files.end());
+  if (files.empty()) { fprintf(stderr, "vlm2test: no .m3 files in %s\n", dir.u8string().c_str()); return 1; }
+  int exact = 0, chain_exact = 0, n = 0;
+  vlm2::Control chain;
+  std::vector<uint8_t> chain_desc;
+  uint32_t chain_effect = 0xFFFFFFFF;
+  for (const fs::path& p : files) {
+    M3 m;
+    if (!LoadM3(p, m)) { fprintf(stderr, "vlm2test: can't read %s\n", p.u8string().c_str()); continue; }
+    const uint32_t effect = m.h[3];
+    if (effect >= bank.effects.size()) continue;
+    const auto& prog = bank.effects[effect].program;
+    const uint32_t clocks[2] = {m.h[6], m.h[7]};
+    const int sx = int32_t(m.h[9]), sy = int32_t(m.h[10]);
+    // on its own
+    vlm2::Control c;
+    c.bands = fw.bands;
+    FromM3(c, m.in);
+    std::vector<uint8_t> desc(m.in.begin() + M3::kDesc, m.in.end());
+    vlm2::ControllerTick(c, prog, desc.data(), desc.size(), sx, sy, clocks);
+    const int bad = CompareM3(c, desc, m, true);
+    // chained
+    if (effect != chain_effect) {
+      chain = vlm2::Control();
+      chain.bands = fw.bands;
+      FromM3(chain, m.in);
+      chain_desc.assign(m.in.begin() + M3::kDesc, m.in.end());
+      chain_effect = effect;
+    } else {
+      vlm2::Control io;
+      FromM3(io, m.in);
+      for (int i = 0; i < 256; ++i) chain.audio[i] = io.audio[i];
+      chain.beat_post = io.beat_post;
+      chain.beat_mode = io.beat_mode;
+      chain.beat_flag = io.beat_flag;
+    }
+    vlm2::ControllerTick(chain, prog, chain_desc.data(), chain_desc.size(), sx, sy, clocks);
+    const int cbad = CompareM3(chain, chain_desc, m, false);
+    printf("%s effect %u: %s, chained %s\n", p.filename().u8string().c_str(), effect,
+           bad ? (std::to_string(bad) + " words differ").c_str() : "exact",
+           cbad ? (std::to_string(cbad) + " words differ").c_str() : "exact");
+    ++n;
+    exact += !bad;
+    chain_exact += !cbad;
+  }
+  printf("controller: %d of %d dumps exact, chained %d of %d\n", exact, n, chain_exact, n);
+  return exact == n && chain_exact == n ? 0 : 1;
+}
+
+// --vbeat=<vlm2rec vbeat.bin>: VLMBeat (src/vlm2_control VlmBeat) call by call against the PE's, each on its own and
+// chained (our state carried; only the levels, the clock and what the controller changed in between from the file).
+struct VbRec {
+  uint32_t h[21] = {};
+  std::vector<uint8_t> in, out;  // PE data 0xB0 + bss 0x1A0
+};
+static void FromVb(vlm2::Control& c, vlm2::BeatState& b, const std::vector<uint8_t>& v) {
+  auto w = [&](size_t o) { return int32_t(vlm2::Be32(&v[o])); };
+  constexpr size_t B = 0xB0;
+  b.mode = w(0x0C);
+  c.beat_flag = uint32_t(w(0x24));
+  b.change = w(0x28);
+  b.agc_next = w(0x2C);
+  b.agc_target = w(0x30);
+  b.strong = w(0x34);
+  b.last_change = w(0x38);
+  b.gain = w(B + 0x1C);
+  c.beat_post = uint32_t(w(B + 0x28));
+  c.beat_mode = uint32_t(w(B + 0x30));
+  b.auto_gain = w(B + 0x34);
+  b.click = w(B + 0x38);
+  for (int k = 0; k < 2; ++k)
+    for (int i = 0; i < 8; ++i) b.ch[k][i] = w(B + 0xE4 + k * 0x20 + i * 4);
+  b.fast = w(B + 0x124);
+  b.slow = w(B + 0x128);
+  b.slow_step = w(B + 0x12C);
+  b.lock = uint32_t(w(B + 0x130));
+}
+struct VbClocks {
+  const VbRec* r;
+  uint32_t i;
+};
+static uint32_t VbClock(void* p) {
+  auto* k = static_cast<VbClocks*>(p);
+  const uint32_t n = (std::min)(k->r->h[4], 16u);
+  return k->i < n ? k->r->h[5 + k->i++] : 0;
+}
+static int32_t VbPick(void* p, int32_t) {
+  auto* k = static_cast<VbClocks*>(p);
+  VbClock(p);
+  return int32_t(vlm2::Be32(&k->r->out[0x08]));
+}
+static int CompareVb(const vlm2::Control& c, const vlm2::BeatState& b, const VbRec& r, bool print) {
+  vlm2::Control rc;
+  vlm2::BeatState rb;
+  FromVb(rc, rb, r.out);
+  int bad = 0;
+  auto diff = [&](const char* what, int32_t ours, int32_t theirs) {
+    if (ours == theirs) return;
+    if (print && bad < 12) printf("    %s ours %08x, PE %08x\n", what, uint32_t(ours), uint32_t(theirs));
+    ++bad;
+  };
+  char name[32];
+  for (int k = 0; k < 2; ++k)
+    for (int i = 0; i < 8; ++i) {
+      snprintf(name, sizeof name, "ch%d[%d]", k, i);
+      diff(name, b.ch[k][i], rb.ch[k][i]);
+    }
+  diff("fast", b.fast, rb.fast); diff("slow", b.slow, rb.slow); diff("slow_step", b.slow_step, rb.slow_step);
+  diff("lock", int32_t(b.lock), int32_t(rb.lock)); diff("change", b.change, rb.change);
+  diff("strong", b.strong, rb.strong); diff("agc_next", b.agc_next, rb.agc_next);
+  diff("agc_target", b.agc_target, rb.agc_target); diff("gain", b.gain, rb.gain);
+  diff("last_change", b.last_change, rb.last_change); diff("beat_flag", int32_t(c.beat_flag), int32_t(rc.beat_flag));
+  diff("beat_post", int32_t(c.beat_post), int32_t(rc.beat_post));
+  return bad;
+}
+static int Vbeat(const fs::path& file) {
+  FILE* fp = _wfopen(file.c_str(), L"rb");
+  if (!fp) { fprintf(stderr, "vlm2test: can't read %s\n", file.u8string().c_str()); return 1; }
+  constexpr size_t kN = 0xB0 + 0x1A0;
+  int n = 0, exact = 0, chain_exact = 0, posts = 0, shown = 0;
+  vlm2::Control cc;
+  vlm2::BeatState cb;
+  for (;;) {
+    VbRec r;
+    r.in.resize(kN);
+    r.out.resize(kN);
+    if (fread(r.h, 4, 21, fp) != 21 || r.h[0] != 0x42563256 || fread(r.in.data(), 1, kN, fp) != kN ||
+        fread(r.out.data(), 1, kN, fp) != kN)
+      break;
+    const int32_t la = int32_t(r.h[1]), lb = int32_t(r.h[2]), total = int32_t(r.h[3]);
+    vlm2::Control c;
+    vlm2::BeatState b;
+    FromVb(c, b, r.in);
+    VbClocks k{&r, 0};
+    vlm2::VlmBeat(c, b, la, lb, total, VbClock, &k, VbPick, &k);
+    const int bad = CompareVb(c, b, r, shown < 5);
+    shown += bad != 0;
+    if (n == 0) {
+      FromVb(cc, cb, r.in);
+    } else {  // what happened between calls (the controller clears the post and the flag) from the file
+      vlm2::Control io;
+      vlm2::BeatState ib;
+      FromVb(io, ib, r.in);
+      cc.beat_post = io.beat_post;
+      cc.beat_flag = io.beat_flag;
+      cc.beat_mode = io.beat_mode;
+      cb.mode = ib.mode;
+      cb.auto_gain = ib.auto_gain;
+    }
+    VbClocks kc{&r, 0};
+    vlm2::VlmBeat(cc, cb, la, lb, total, VbClock, &kc, VbPick, &kc);
+    const int cbad = CompareVb(cc, cb, r, false);
+    if (bad || cbad)
+      printf("call %d (levels %d %d %d, %u clocks): %d differ, chained %d\n", n, la, lb, total, r.h[4], bad, cbad);
+    vlm2::Control rc;
+    vlm2::BeatState rb;
+    FromVb(rc, rb, r.out);
+    posts += rc.beat_post != 0;
+    ++n;
+    exact += !bad;
+    chain_exact += !cbad;
+  }
+  fclose(fp);
+  printf("VLMBeat: %d of %d calls exact, chained %d of %d (%d left a beat post)\n", exact, n, chain_exact, n, posts);
+  return n && exact == n && chain_exact == n ? 0 : 1;
+}
+
 static bool Arg(const char* a, const char* name, std::string& v) {
   const size_t n = strlen(name);
   if (strncmp(a, name, n) != 0) return false;
@@ -383,7 +611,7 @@ static void List(const vlm2::Bank& b) {
 }
 
 int main(int argc, char** argv) {
-  std::string firmware, pairs, records, chain, out, v;
+  std::string firmware, pairs, records, chain, out, mpe3, vbeat, v;
   bool list = false;
   int routine = -1;
   for (int i = 1; i < argc; ++i) {
@@ -394,9 +622,12 @@ int main(int argc, char** argv) {
     else if (Arg(argv[i], "--pairs", v)) pairs = v;
     else if (Arg(argv[i], "--chain", v)) chain = v;
     else if (Arg(argv[i], "--out", v)) out = v;
+    else if (Arg(argv[i], "--mpe3", v)) mpe3 = v;
+    else if (Arg(argv[i], "--vbeat", v)) vbeat = v;
     else { fprintf(stderr, "vlm2test: unknown option %s\n", argv[i]); return 2; }
   }
   if (!pairs.empty()) return Pairs(fs::u8path(pairs));
+  if (!vbeat.empty()) return Vbeat(fs::u8path(vbeat));
   if (!chain.empty()) return Chain(fs::u8path(chain), out.empty() ? fs::path() : fs::u8path(out));
   if (!records.empty() && firmware.empty()) return Records(fs::u8path(records), routine, nullptr);
   if (firmware.empty()) { fprintf(stderr, "usage: vlm2test --firmware=<file> --list\n"); return 2; }
@@ -408,6 +639,7 @@ int main(int argc, char** argv) {
   vlm2::Bank bank;
   if (!vlm2::ParseBank(fw.bank, bank, err)) { fprintf(stderr, "bank: %s\n", err.c_str()); return 1; }
   if (list) List(bank);
+  if (!mpe3.empty()) return Mpe3(fs::u8path(mpe3), fw, bank);
   if (!records.empty()) return Records(fs::u8path(records), routine, &bank);
   return 0;
 }

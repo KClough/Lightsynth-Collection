@@ -16,11 +16,12 @@ namespace {
 struct Version {
   const char* name;
   uint32_t bank_addr;
+  uint32_t bands_addr;  // the analysis' band presets (5 x 26 words)
 };
 // The bank is the same 152 effects in both; only where the PE keeps it differs (Private\VLM2\README.txt).
 constexpr Version kVersions[] = {
-    {"1.3.51", 0x80637EA0},  // N501 update, BIOS ROM 1.3.52
-    {"1.3.45", 0x80637A1C},  // N501 BIOS v1.2 (MoparStephen's VLM2-Nuon)
+    {"1.3.51", 0x80637EA0, 0x8066D3CC},  // N501 update, BIOS ROM 1.3.52
+    {"1.3.45", 0x80637A1C, 0x8066CF5C},  // N501 BIOS v1.2 (MoparStephen's VLM2-Nuon)
 };
 constexpr uint32_t kEntry = 0x805A0000;
 constexpr uint32_t kCompressed = 0x10000;
@@ -145,11 +146,12 @@ bool LoadFirmware(const std::filesystem::path& file, Firmware& fw, std::string& 
   for (const Version& v : kVersions) {
     if (fw.version != v.name) continue;
     fw.bank_addr = v.bank_addr;
+    if (const uint8_t* b = fw.At(v.bands_addr, 0x208)) fw.bands.assign(b, b + 0x208);
     for (const Section& s : fw.sections)
       if (v.bank_addr >= s.addr && v.bank_addr < s.addr + s.bytes.size())
         fw.bank.assign(s.bytes.begin() + (v.bank_addr - s.addr), s.bytes.end());
   }
-  if (fw.bank.size() < 0x100 || Be32(&fw.bank[4]) == 0 || Be32(&fw.bank[4]) > 160) {
+  if (fw.bank.size() < 0x100 || fw.bands.size() != 0x208 || Be32(&fw.bank[4]) == 0 || Be32(&fw.bank[4]) > 160) {
     err = fw.version.empty() ? "the Presentation Engine has no version"
                              : "Presentation Engine " + fw.version + ": a version VLM-2 doesn't know yet";
     fw.bank.clear();

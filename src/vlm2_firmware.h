@@ -20,6 +20,7 @@ struct Firmware {
   std::vector<Section> sections;   // the PE's sections with data
   uint32_t bank_addr = 0;          // VLM-2's built-in effect bank in PE memory
   std::vector<uint8_t> bank;       // from bank_addr to the end of its section
+  std::vector<uint8_t> bands;      // the controller's analysis: 5 band presets x 26 words (0x208 bytes)
 
   // Bytes of the PE at a load address (nullptr when no section holds all n).
   const uint8_t* At(uint32_t addr, size_t n = 1) const;
