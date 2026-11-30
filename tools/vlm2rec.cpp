@@ -110,6 +110,50 @@ constexpr uint32_t kMailbox = 0x80700000;
 constexpr uint32_t kMagic = 0x564C4D41;       // 'VLMA'
 constexpr int kRate = 48000, kPerField = 800;
 
+// ---- --records: the target framebuffer after each renderer record (the per-routine tests). MPE2's kernel (the same
+// 0x4DC bytes at the start of every routine image) comes back to $2030014E with the DMA idle before it loads each
+// record: hit 0 of a job is before the first record, hit k after record k-1 (whose tag is still at $201000BC).
+// r<pe_frame>_<k>.rec, little-endian header 'V2RC' version=1 pe_frame k tag target, then the target's 360x120x4
+// pixels and MPE2 DTRAM $20100000..+0x1000 as they are (big-endian).
+static fs::path g_rec_dir;
+static uint32_t g_rec_frame = 0xFFFFFFFF;
+static int g_rec_k = 0;
+static uint32_t Mpe2(uint32_t a) {
+  const uint8_t* p = g_mpe2 + (a & 0x7FFFFF);
+  return uint32_t(p[0]) << 24 | uint32_t(p[1]) << 16 | uint32_t(p[2]) << 8 | p[3];
+}
+static void RecordHook(int, uint32_t) {
+  if (!g_mpe2) return;
+  const uint32_t job = Mpe2(0x20100188), frame = job >> 16, tag = Mpe2(0x201000BC), target = Mpe2(0x20100184);
+  if (frame != g_rec_frame) { g_rec_frame = frame; g_rec_k = 0; }
+  const int k = g_rec_k++;
+  const uint8_t* px = Ptr(target, 360 * 120 * 4);
+  if (!px) return;
+  char name[48];
+  snprintf(name, sizeof name, "r%05u_%d.rec", frame, k);
+  FILE* fp = _wfopen((g_rec_dir / name).c_str(), L"wb");
+  if (!fp) return;
+  const uint32_t hdr[6] = {0x43523256, 1, frame, uint32_t(k), k ? tag : 0, target};
+  fwrite(hdr, 4, 6, fp);
+  fwrite(px, 1, 360 * 120 * 4, fp);
+  fwrite(g_mpe2 + 0x100000, 1, 0x1000, fp);
+  fclose(fp);
+}
+
+// --reghook=ADDR: MPE2's r0..r31 each time it starts a block at ADDR (a branch target or return address), for
+// reading what a routine really gets.
+static void (*g_get_regs)(int, uint32_t*) = nullptr;
+static int g_reg_hits = 0;
+static void RegHook(int, uint32_t pc) {
+  if (!g_get_regs || g_reg_hits >= 40) return;
+  ++g_reg_hits;
+  uint32_t r[32];
+  g_get_regs(2, r);
+  printf("pc %08x frame %u tag %08x:", pc, Mpe2(0x20100188) >> 16, Mpe2(0x201000BC));
+  for (int i = 0; i < 32; ++i) printf("%s r%d=%08x", i % 8 ? "" : "\n ", i, r[i]);
+  printf("\n");
+}
+
 // ---- pictures
 static void YccToRgb(uint8_t Y, uint8_t Cr, uint8_t Cb, uint8_t rgb[3]) {
   auto cl = [](double v) { return v < 0 ? 0.0 : v > 1 ? 1.0 : v; };
@@ -152,7 +196,8 @@ struct Opts {
   // 400000 rounds a field: VLM-2 finishes a frame every 3 fields (20 fps, its pace on the N501); the core's
   // default (200000, for Tempest 3000) gave every 4.
   double seconds = 10, warm = 2.5, rounds = 400000;
-  bool survey = false, raw = false, state = false;
+  bool survey = false, raw = false, state = false, records = false;
+  uint32_t reghook = 0;
   int survey_a = 0, survey_b = -1;
   std::vector<Press> presses;
 };
@@ -446,6 +491,8 @@ int wmain(int argc, wchar_t** wargv) {
     else if (Arg(a.c_str(), "--rounds", v)) o.rounds = atof(v.c_str());
     else if (Arg(a.c_str(), "--raw", v)) o.raw = true;
     else if (Arg(a.c_str(), "--state", v)) o.state = true;
+    else if (Arg(a.c_str(), "--records", v)) o.records = o.state = true;
+    else if (Arg(a.c_str(), "--reghook", v)) o.reghook = uint32_t(strtoul(v.c_str(), nullptr, 16));
     else if (Arg(a.c_str(), "--verbose", v)) g_verbose = true;
     else if (Arg(a.c_str(), "--survey", v)) {
       o.survey = true;
@@ -550,6 +597,14 @@ int wmain(int argc, wchar_t** wargv) {
     if (o.effect >= 0 && !r.GoTo(o.effect)) return 1;
     const int start = r.field, end = start + int(o.seconds * 60);
     int k = 0;
+    if (o.records || o.reghook) {
+      auto hook = (void (*)(int, uint32_t, void (*)(int, uint32_t)))GetProcAddress(dll, "nuance_set_pc_hook");
+      g_get_regs = (void (*)(int, uint32_t*))GetProcAddress(dll, "nuance_get_regs");
+      if (!hook || !g_get_regs) { fprintf(stderr, "vlm2rec: --records / --reghook need a core with nuance_set_pc_hook\n"); return 1; }
+      g_rec_dir = o.out;
+      if (o.reghook) hook(2, o.reghook, RegHook);
+      else hook(2, 0x2030014E, RecordHook);
+    }
     while (r.field < end) {
       if (!r.Step()) continue;
       char name[48];

@@ -1,0 +1,43 @@
+// VLM-2 native: the renderer's routines (what the N501's MPE2 overlays draw), written from what they compute. One
+// call = one record. Frames: 32bpp YCrCb words (bytes Y Cr Cb -), kFbW wide; the renderer's local memory (MPE2
+// DTRAM $20100000..+0x1000) is Local - the kernel's copy of the bank header, the record, palette, the reciprocal
+// table (block 0) and the routines' scratch (the feedback's tile).
+#pragma once
+#include <cstddef>
+#include <cstdint>
+
+namespace vlm2 {
+
+struct Local {
+  uint8_t b[0x1000] = {};  // big-endian, as on the MPE
+  uint32_t U32(uint32_t addr) const {
+    const uint8_t* p = b + (addr & 0xFFF);
+    return uint32_t(p[0]) << 24 | uint32_t(p[1]) << 16 | uint32_t(p[2]) << 8 | p[3];
+  }
+  void Set(uint32_t addr, uint32_t v) {
+    uint8_t* p = b + (addr & 0xFFF);
+    p[0] = uint8_t(v >> 24); p[1] = uint8_t(v >> 16); p[2] = uint8_t(v >> 8); p[3] = uint8_t(v);
+  }
+};
+
+struct Frame {
+  uint8_t* px = nullptr;  // 4 bytes a pixel
+  int stride = 0;         // pixels a row
+};
+
+// What the routines share from record to record: the renderer's local memory and the bank (textures and shapes the
+// records point into).
+struct Ctx {
+  Local m;
+  const uint8_t* bank = nullptr;
+  size_t bank_size = 0;
+};
+
+// Record type 0030, routine 5: the feedback. The record is at $20100080; src = the previous frame.
+void Feedback(Ctx& ctx, const Frame& src, const Frame& dst);
+
+// Record type 0010, routine 1: the layers (tag bits 8-15 = variant). Variant 2: a 16 x 16 texture from the bank,
+// mapped with quadratic steps, keyed into the frame by its own brightness.
+void Layer(Ctx& ctx, const Frame& dst);
+
+}  // namespace vlm2

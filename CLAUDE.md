@@ -284,6 +284,22 @@ Edit / Write tools: Python edit scripts in shell heredocs have turned "\n" in C+
   shift through its own sine / cosine ($20300E4C) and reciprocal ($20300E06), bilinear per pixel, then the fade.
   Effect recipes by routine: 7 5 0 6 (rays, feedback, marker, object) = 52 effects, + a second object 9 more - the
   first target (routines 7, 5, 6).
+- Per-record oracle: our Nuance copy has nuance_set_pc_hook(mpe, addr, fn) + nuance_get_regs (mpe.cpp
+  FetchDecodeExecute, libretro.cpp). vlm2rec --records (implies --state) hooks MPE2 $2030014E (the kernel's record
+  loop, DMA idle): r<frame>_<k>.rec = the target after k records of that job (k 0 = before any) + MPE2 DTRAM (the
+  record just run still at $20100080). vlm2rec --reghook=ADDR prints MPE2's r0-r31 each time ADDR starts a block
+  (what a routine really gets). build\vlm2test.exe --records=<dir> [--routine=N] [--firmware=<nuon.zip>: the bank
+  for textures] runs our routine on dump k-1 (+ the previous frame's last dump as the source) and scores it
+  against dump k per routine.variant. logs\fbsweep.sh <effects>: records each 0.6 s, scores, deletes the dumps.
+- src/vlm2_render.* (our code, from what the overlays compute - never anything made from the firmware's code):
+  Ctx = Local (the DTRAM model, big-endian) + the bank. Bit-exact so far: Feedback (5) on all 127 feedback effects,
+  Layer variant 2 (1.2) on all 20. Feedback = the block / tile scheme as the N501 (N x N blocks, N <= 32 from a
+  14-pixel footprint; 16 x 16 source tiles, edge colour outside the 180 x 120 buffer), the view's centre 0x7FEF /
+  0x10000 of the record's while the map's is (90, 60), strips advanced by N * step in 8.24, and the last column and
+  row left alone (175 x 119). Layer 1.2 = a 16 x 16 bank texture (record word 9), quadratic u / v steps, keyed by
+  its own Y: dst + (tex - dst) * texY; u (not v) skips one step at each 64-pixel chunk. Routine 2.3 paints texel
+  clusters into that texture and DMAs it back into the bank (the bank is state). Rays (7) change no pixels by
+  themselves.
 
 ## The 8-bit light synths (psychedelia.exe / colourspace.exe)
 - src/synth8_main.cpp: one program, the title from its file name (one object library synth8, two targets with

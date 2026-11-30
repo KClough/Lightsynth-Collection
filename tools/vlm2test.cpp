@@ -12,10 +12,12 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <map>
 #include <string>
 
 #include "vlm2_bank.h"
 #include "vlm2_firmware.h"
+#include "vlm2_render.h"
 #include "vlm2_state.h"
 
 namespace fs = std::filesystem;
@@ -70,6 +72,91 @@ static int Pairs(const fs::path& dir) {
   return chain_bad ? 1 : 0;
 }
 
+// --records: vlm2rec --records dumps (r<frame>_<k>.rec: the target after k records of that frame's job, MPE2's local
+// memory with it). Each record of the routines we have is run on dump k-1 (+ the previous frame's last dump as the
+// source) and compared with dump k over the 176x120 view.
+struct Rec {
+  uint32_t frame = 0, k = 0, tag = 0, target = 0;
+  std::vector<uint8_t> px;  // 360 x 120 x 4
+  vlm2::Local local;
+};
+
+static bool LoadRec(const fs::path& p, Rec& r) {
+  FILE* f = _wfopen(p.c_str(), L"rb");
+  if (!f) return false;
+  uint32_t h[6];
+  r.px.resize(360 * 120 * 4);
+  const bool ok = fread(h, 4, 6, f) == 6 && h[0] == 0x43523256 && fread(r.px.data(), 1, r.px.size(), f) == r.px.size() &&
+                  fread(r.local.b, 1, sizeof r.local.b, f) == sizeof r.local.b;
+  fclose(f);
+  r.frame = h[2]; r.k = h[3]; r.tag = h[4]; r.target = h[5];
+  return ok;
+}
+
+static int Records(const fs::path& dir, int only, const vlm2::Bank* bank) {
+  std::map<uint32_t, std::map<uint32_t, Rec>> fr;
+  for (auto& e : fs::directory_iterator(dir)) {
+    if (e.path().extension() != ".rec") continue;
+    Rec r;
+    if (!LoadRec(e.path(), r)) { fprintf(stderr, "can't read %s\n", e.path().filename().string().c_str()); return 1; }
+    const uint32_t f = r.frame, k = r.k;
+    fr[f][k] = std::move(r);
+  }
+  struct Score { int n = 0; double exact = 0, diff = 0; int maxd = 0; };
+  std::map<int, Score> score;
+  bool first_bad = true;
+  for (auto& [f, ks] : fr) {
+    auto prev = fr.find((f - 1) & 0x7FFF);
+    if (prev == fr.end() || prev->second.empty() || !ks.count(0)) continue;
+    const Rec& last = prev->second.rbegin()->second;
+    if ((last.tag >> 8 & 0xFF) == 0xFF) continue;
+    for (auto& [k, after] : ks) {
+      if (k == 0 || !ks.count(k - 1)) continue;
+      const int routine = int(after.tag & 0xFF), variant = int(after.tag >> 8 & 0xFF);
+      const Rec& before = ks.at(k - 1);
+      std::vector<uint8_t> out = before.px, src = last.px;
+      vlm2::Ctx ctx;
+      ctx.m = after.local;
+      if (bank) { ctx.bank = bank->bytes.data(); ctx.bank_size = bank->bytes.size(); }
+      const vlm2::Frame s{src.data(), 360}, d{out.data(), 360};
+      bool have = true;
+      if (routine == 5) vlm2::Feedback(ctx, s, d);
+      else if (routine == 1 && variant == 2) vlm2::Layer(ctx, d);
+      else have = false;
+      const int id = routine * 100 + (routine == 1 ? variant : 0);
+      if (!have || (only >= 0 && routine != only)) continue;
+      long exact = 0;
+      double diff = 0;
+      int maxd = 0;
+      for (int y = 0; y < vlm2::kViewH; ++y)
+        for (int x = 0; x < vlm2::kViewW; ++x) {
+          const uint8_t* p = &after.px[(y * 360 + x) * 4];
+          const uint8_t* q = &out[(y * 360 + x) * 4];
+          const int dd = abs(p[0] - q[0]) + abs(p[1] - q[1]) + abs(p[2] - q[2]);
+          if (!dd) ++exact;
+          else if (first_bad) {
+            first_bad = false;
+            printf("frame %u record %u (%d): first difference at %d,%d: want %02x %02x %02x, got %02x %02x %02x\n",
+                   f, k - 1, id, x, y, p[0], p[1], p[2], q[0], q[1], q[2]);
+          }
+          diff += dd;
+          maxd = (std::max)(maxd, dd);
+        }
+      Score& sc = score[id];
+      const double n = double(vlm2::kViewW) * vlm2::kViewH;
+      sc.exact += exact / n;
+      sc.diff += diff / (n * 3);
+      sc.maxd = (std::max)(sc.maxd, maxd);
+      ++sc.n;
+    }
+  }
+  for (auto& [r, sc] : score)
+    printf("routine %d.%d: %d records, exact pixels %.2f%%, mean |diff| %.4f, max %d\n", r / 100, r % 100, sc.n,
+           sc.n ? 100 * sc.exact / sc.n : 0.0, sc.n ? sc.diff / sc.n : 0.0, sc.maxd);
+  if (score.empty()) printf("no records of the routines we have\n");
+  return 0;
+}
+
 static bool Arg(const char* a, const char* name, std::string& v) {
   const size_t n = strlen(name);
   if (strncmp(a, name, n) != 0) return false;
@@ -98,15 +185,19 @@ static void List(const vlm2::Bank& b) {
 }
 
 int main(int argc, char** argv) {
-  std::string firmware, pairs, v;
+  std::string firmware, pairs, records, v;
   bool list = false;
+  int routine = -1;
   for (int i = 1; i < argc; ++i) {
     if (Arg(argv[i], "--firmware", v)) firmware = v;
+    else if (Arg(argv[i], "--records", v)) records = v;
+    else if (Arg(argv[i], "--routine", v)) routine = atoi(v.c_str());
     else if (Arg(argv[i], "--list", v)) list = true;
     else if (Arg(argv[i], "--pairs", v)) pairs = v;
     else { fprintf(stderr, "vlm2test: unknown option %s\n", argv[i]); return 2; }
   }
   if (!pairs.empty()) return Pairs(fs::u8path(pairs));
+  if (!records.empty() && firmware.empty()) return Records(fs::u8path(records), routine, nullptr);
   if (firmware.empty()) { fprintf(stderr, "usage: vlm2test --firmware=<file> --list\n"); return 2; }
   vlm2::Firmware fw;
   std::string err;
@@ -116,5 +207,6 @@ int main(int argc, char** argv) {
   vlm2::Bank bank;
   if (!vlm2::ParseBank(fw.bank, bank, err)) { fprintf(stderr, "bank: %s\n", err.c_str()); return 1; }
   if (list) List(bank);
+  if (!records.empty()) return Records(fs::u8path(records), routine, &bank);
   return 0;
 }
