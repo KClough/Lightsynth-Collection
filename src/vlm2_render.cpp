@@ -1806,4 +1806,208 @@ void Warp(Ctx& ctx, const Frame& src, const Frame& dst) {
   }
 }
 
+// ---- routine 4: soft discs - rings of them (variant 0) or a spiral of audio-sized ones (variant 1)
+namespace {
+
+constexpr uint32_t kDiscColour = 0x20100BC0, kDiscR2 = 0x20100BB0, kDiscInvR2 = 0x20100BB4;
+
+struct DiscSet {
+  Ctx* ctx;
+  const Frame* dst;
+  bool lin;                          // linpixctl's chroma offset as it stands (the rasteriser sets it)
+  int32_t cl[4];                     // the clip: x first / last, y first / last (<< 16)
+  int32_t band_top, band_bot, band_step;
+  int32_t k;                         // the intensity (r13)
+
+  uint32_t StorePx(const Px& p) const { return StoreZc(Px4{{p.c[0], p.c[1], p.c[2], 0}}, lin); }
+  Px LoadPx(uint32_t w) const { const Px4 v = LoadZc(w, lin); return Px{{v.c[0], v.c[1], v.c[2]}}; }
+
+  // $20300B98: one disc into the rows r22..r23 (band-clipped). c = its box (x, y, w, h; 16.16) as $20100C70 kept it,
+  // bottom / right = the truncated box's edges.
+  void Raster(const int32_t c[4], int32_t bottom, int32_t right, int32_t r22, int32_t r23) {
+    Local& m = ctx->m;
+    const uint32_t half = uint32_t(c[2]) >> 1;
+    const int32_t cx = c[0] + int32_t(half), cy = c[1] + int32_t(half);
+    const int32_t r2 = Mul(int32_t(half), int32_t(uint32_t(c[3]) >> 1), 16);
+    int32_t x0 = int32_t(uint32_t(c[0]) & 0xFFFF0000u), y0 = int32_t(uint32_t(c[1]) & 0xFFFF0000u);
+    int32_t w = int32_t(((uint32_t(c[2]) >> 16) + 1) << 16), h = int32_t(((uint32_t(c[3]) >> 16) + 1) << 16);
+    if (int32_t t = y0 - r22; t < 0) { h += t; y0 = r22; }
+    if (int32_t t = r23 - bottom; t < 0) h += t;
+    if (int32_t t = x0 - cl[0]; t < 0) { w += t; x0 = cl[0]; }
+    if (int32_t t = cl[1] - right; t < 0) w += t;
+    m.Set(kDiscR2, uint32_t(r2));
+    const int32_t inv = RecipLs(m, r2, 16, 30);
+    m.Set(kDiscInvR2, uint32_t(inv));
+    const int32_t n = (h >> 16) + 1;
+    if (n <= 0) return;
+    lin = true;  // linpixctl $10400040
+    if ((w >> 16) <= 0) return;
+    const Px col = Load(m.U32(kDiscColour));
+    const uint32_t px = uint32_t(x0) >> 16, cols = uint32_t(w) >> 16;
+    for (int32_t j = 0; j + 1 < n; ++j) {
+      const uint32_t py = (uint32_t(y0) >> 16) + uint32_t(j);
+      const int32_t dy = y0 + ((j + 1) << 16) - cy;  // shaded with the next row's distance (the row then being read)
+      const int32_t dy2 = Mul(dy, dy, 16);
+      for (uint32_t i = 0; i < cols; ++i) {
+        const int32_t dx = x0 + int32_t(i << 16) - cx;
+        const int32_t v = r2 - (dy2 + Mul(dx, dx, 16));
+        if (v <= 0) continue;
+        const int32_t f = 0x40000000 - Mul(Mul(inv, v, 16), k, 30);
+        const uint32_t old = FbRead(*dst, px + i, py);
+        const Px p = Load(old);
+        Px o;
+        for (int ch = 0; ch < 3; ++ch) o.c[ch] = int16_t(col.c[ch] + Scale(f >> 16, int16_t(p.c[ch] - col.c[ch])));
+        FbWrite(*dst, px + i, py, Store(o, old));
+      }
+    }
+  }
+
+  // $20300D42: a disc at (x, y) (16.16, the record's 360 x 240 space) of size s6 x s7, through every band it meets.
+  void Disc(int32_t x, int32_t y, int32_t s6, int32_t s7) {
+    const uint32_t g = ctx->m.U32(0x2010003C);
+    x = Mul(int32_t(g >> 16), x, 16) - (s6 >> 1);
+    y = Mul(int32_t(g & 0xFFFF), y, 16) - (s7 >> 1);
+    const int32_t c[4] = {x, y, s6, s7};
+    auto tr = [](int32_t v) { return int32_t(uint32_t(v) & 0xFFFF0000u); };
+    const int32_t xt = tr(x), yt = tr(y), bottom = yt + tr(s7), right = xt + tr(s6);
+    int32_t top = band_top, bot = band_bot;
+    for (int it = 0; it < 10; ++it, top += band_step, bot += band_step) {
+      if (yt > cl[3] || bottom <= cl[2] || xt > cl[1] || right <= cl[0] || cl[3] < top) return;
+      if (cl[2] >= bot) continue;
+      const int32_t r22 = cl[2] > top ? cl[2] : top, r23 = cl[3] < bot ? cl[3] : bot;
+      if (yt > r23 || bottom <= r22) continue;
+      Raster(c, bottom, right, r22, r23);
+    }
+  }
+};
+
+}  // namespace
+
+void Discs(Ctx& ctx, const Frame& dst) {
+  Local& m = ctx.m;
+  DiscSet d{&ctx, &dst, ctx.chnorm, {}, 0, 0, 0, 0};
+  {
+    const int32_t rows = int32_t(m.U32(0x20100020));
+    d.band_top = Mul(rows, int32_t(m.U32(0x2010018C)), 0);
+    d.band_bot = d.band_top + rows - 1;
+    d.band_step = Mul(rows, int32_t(m.U32(0x20100024)), 0);
+    const uint32_t cx = m.U32(0x20100030), cy = m.U32(0x20100034);
+    d.cl[0] = int32_t((cx & 0xFFFF) << 16); d.cl[1] = int32_t(cx & 0xFFFF0000u);
+    d.cl[2] = int32_t((cy & 0xFFFF) << 16); d.cl[3] = int32_t(cy & 0xFFFF0000u);
+  }
+  auto W = [&](int i) { return int32_t(m.U32(kRec + 4 * uint32_t(i))); };
+  const int variant = int(m.U32(kRec + 0x3C) >> 8 & 0xFF);
+  if (variant == 0) {
+    // the ring colour: word 3 toward word 14 by word 12
+    {
+      const Px a = d.LoadPx(m.U32(kRec + 0x38)), b = d.LoadPx(m.U32(kRec + 0xC));
+      Px o;
+      for (int ch = 0; ch < 3; ++ch) o.c[ch] = int16_t(a.c[ch] + Scale(W(12) >> 16, int16_t(b.c[ch] - a.c[ch])));
+      m.Set(kRec + 0xC, d.StorePx(o));
+    }
+    const int32_t r16 = int32_t(uint32_t(W(4)) >> 16), r17 = int32_t(uint32_t(W(5)) >> 16);
+    const int32_t r13 = W(4) & 0xFFFF, r15 = W(5) & 0xFFFF;
+    int32_t r12 = Mul(r13, W(1) >> 16, 0), r14 = Mul(r15, W(1) >> 16, 0);
+    int32_t r23 = 0x04000000;
+    const int32_t r25 = W(8);
+    for (uint32_t ring = 0;; ) {
+      const int32_t count = W(11);
+      const int32_t step = Mul(RecipLs(m, count, 0, 28), 0x10000, 28);
+      const uint32_t level = m.U32(0x20100AD0 + (ring & 7) * 4);
+      m.Set(0x20100BDC, level);
+      m.Set(0x2010009C, (0x7FFEu - level) << 15);
+      int32_t c, s;
+      SinCos(uint32_t(r14), &c, &s);
+      const int32_t r26 = int32_t(int16_t(W(9) & 0xFFFF)) + Mul(c, r17, 30);
+      SinCos(uint32_t(r12), &c, &s);
+      int32_t r24 = W(6) + Mul(c, r16, 30) + 0x4000;
+      r12 -= r13;
+      r14 -= r15;
+      for (int32_t left = count;;) {
+        // $20300720: one ring of r25 discs
+        const int32_t r22 = W(9) + int32_t(m.U32(0x20100D14) << 16);
+        const int32_t a24 = r24 + int32_t(m.U32(0x20100D18) << 14);
+        const int32_t r30 = RecipLs(m, r23, 16, 28);
+        const int32_t inv25 = RecipLs(m, r25, 0, 28);
+        const int32_t s31 = int32_t(uint32_t(r26) >> 1);
+        const int32_t r26s = Mul(inv25, r26, 28);
+        const int32_t ustep = int32_t(uint32_t(inv25) >> 11);
+        const int32_t rad = Mul(r30, r22, 20);
+        int32_t size = Mul(r30, int32_t((m.U32(0x20100BDC) >> 8) + 1), 21) + (W(12) & 0x1F);
+        const uint32_t w7 = m.U32(0x2010009C);
+        const uint32_t hi = std::min<uint32_t>(w7 >> 16, 0x3FFF);
+        d.k = int32_t(hi << 16 | (w7 & 0xFFFF));
+        m.Set(0x20100BB8, uint32_t(d.k));
+        if (size <= 1) size = 2;
+        if (size > 15) size = 15;
+        int32_t ang = a24 - s31;
+        uint32_t ru = 0;
+        for (int32_t n = r25;;) {
+          auto uv = [&](uint32_t u) { return LoadZc(m.U32(kRec + 8 + (u >> 16 & 1) * 4), true); };
+          const Px4 p0 = uv(ru), p1 = uv(ru + 0x10000);
+          const int32_t fu = int32_t(ru >> 2) & 0x3FFF;
+          Px o;
+          for (int ch = 0; ch < 3; ++ch) o.c[ch] = int16_t(p0.c[ch] + Scale(fu, int16_t(p1.c[ch] - p0.c[ch])));
+          m.Set(kDiscColour, d.StorePx(o));
+          ru += uint32_t(ustep);
+          SinCos(uint32_t(ang), &c, &s);
+          const int32_t x = Mul(rad, c, 30), y = Mul(rad, s, 30);
+          d.Disc(0x00B38000 + x, 0x00778000 + y, size << 16, size << 16);
+          if (W(13) >> 16 & 1) d.Disc(0x00B38000 - x, 0x00778000 + y, size << 16, size << 16);
+          ang += r26s;
+          if (--n <= 0) break;
+        }
+        r24 += step;
+        if (--left <= 0) break;
+      }
+      r23 -= W(10);
+      if (r23 <= 0) break;
+      if (++ring >= (uint32_t(W(13)) & 0xFF)) break;
+    }
+  } else if (variant == 1) {
+    auto mix = [&](uint32_t a, uint32_t b, int32_t f14) {
+      const Px pa = d.LoadPx(a), pb = d.LoadPx(b);
+      Px o;
+      for (int ch = 0; ch < 3; ++ch) o.c[ch] = int16_t(pa.c[ch] + Scale(f14, int16_t(pb.c[ch] - pa.c[ch])));
+      return d.StorePx(o);
+    };
+    m.Set(0x20100BC4, mix(m.U32(kRec + 0x10), m.U32(kRec + 0x18), W(10) >> 16));
+    m.Set(0x20100BC8, mix(m.U32(kRec + 0x14), m.U32(kRec + 0x1C), W(10) >> 16));
+    for (int32_t r12 = 64; r12 > 0; --r12) {
+      const uint32_t colour = mix(m.U32(0x20100BC4), m.U32(0x20100BC8), int32_t(uint32_t(r12) << 24) >> 16);
+      const int32_t level = Mul(0x41 - r12, int32_t(m.U32(0x20100AB0 + uint32_t(64 - r12) * 4)), 0);
+      const uint32_t q = std::min<uint32_t>(uint32_t(level) >> 9, 0x7F);
+      const uint32_t c04 = q << 13, bfc = q << 22;
+      int32_t c, s;
+      SinCos(uint32_t(level << 2) + uint32_t(W(2)), &c, &s);
+      const int32_t r3 = (W(11) >> 8 & 1) ? 0x40 - r12 : r12;
+      const int32_t a = int32_t(uint32_t(r3) << 17);
+      int32_t bf0 = Mul(a, s, 30), bf4 = Mul(a, c, 30);
+      d.k = int32_t(bfc >> 16 << 16);
+      // $20300B02: one disc, the spiral's point scaled by 1 / word 9, sized by the level
+      auto disc = [&]() {
+        const int32_t inv = RecipLs(m, W(9), 16, 28);
+        int32_t size = d.k ? Mul(inv, int32_t(c04), 19) : int32_t(c04);
+        const int32_t x = Mul(inv, bf0, 19) + (W(0) >> 4), y = Mul(inv, bf4, 19) + (int32_t(uint32_t(W(0)) << 16) >> 4);
+        if (size == 0) return;
+        if (size > 0x1E0000) size = 0x1E0000;
+        m.Set(kDiscColour, colour);
+        d.Disc(x, y, size, size);
+      };
+      const uint32_t flags = uint32_t(W(11));
+      if (flags & 1) disc();
+      bf0 = -bf0;
+      if (flags & 2) disc();
+      bf4 = -bf4;
+      if (flags & 4) disc();
+      bf0 = -bf0;
+      if (flags & 8) disc();
+      m.Set(0x20100C00, colour);
+      m.Set(0x20100C04, c04);
+      m.Set(0x20100BFC, bfc);
+    }
+  }
+  ctx.chnorm = d.lin;
+}
+
 }  // namespace vlm2

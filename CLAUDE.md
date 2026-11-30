@@ -320,8 +320,13 @@ Edit / Write tools: Python edit scripts in shell heredocs have turned "\n" in C+
   record: effects 0, 2, 6, 13, 24, 30, 37, 44 all frames identical over 4 s. Warp (3) on all 12: 4 x 4 blocks,
   each from an 8 x 8 tile of the previous frame (2 up / left; black at the top / left edge) sampled bilinearly at
   +2 + (T[P >> 16], T[(P + Q) >> 16]) - T = ov3's 64-entry sine (amplitude 1.0), P / Q = phases words 6 / 7 + steps
-  words 4 / 5 from the tile's origin - then toward colour word 3 (palette entry word 8 - 1) by word 2. 137 of 152
-  effects use only exact routines; left: 4 (0031.0004 / 0104, 15 effects), 2.2 (effect 112).
+  words 4 / 5 from the tile's origin - then toward colour word 3 (palette entry word 8 - 1) by word 2. Discs (4) on
+  all 15: soft discs, colour + (pixel - colour) * (1 - k (r^2 - d^2) / r^2), each through the band loop ($D42: up to
+  10 bands) and a row pipeline that shades each row with the next row's distance (as 10). 4.0 = rings (scaled by
+  1 / (0x4000000 - ring * word 10), colour along words 2 / 3 through a 2-pixel uv strip, bit 16 of word 13
+  mirrors); 4.1 = 64 audio-sized discs on a spiral, four mirror images by word 11's bits. The first colour is
+  stored in the pixel mode the previous routine left (2.2 leaves no chroma offset). 151 of 152 effects use only
+  exact routines; left: 2.2 (effect 112).
 
 ## The 8-bit light synths (psychedelia.exe / colourspace.exe)
 - src/synth8_main.cpp: one program, the title from its file name (one object library synth8, two targets with

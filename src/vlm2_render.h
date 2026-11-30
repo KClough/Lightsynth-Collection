@@ -69,6 +69,11 @@ void Oscillators(Ctx& ctx);
 // displacement (two phases from the record), pulled toward a colour.
 void Warp(Ctx& ctx, const Frame& src, const Frame& dst);
 
+// Record type 0031.xx04, routine 4: soft discs drawn into the frame. Variant 0: rings of them (word 13 rings shrinking
+// by word 10, word 11 rings each, word 8 discs a ring; sizes from the audio). Variant 1: 64 discs along a spiral,
+// sized and shaded by the audio spectrum, mirrored by word 11's bits.
+void Discs(Ctx& ctx, const Frame& dst);
+
 // Record type 0011, routine 2: the shaded areas (tag bits 8-15 = variant). Variant 3: paints into a bank texture
 // (fades it, then four audio-sized marks) for the layer (1.2) to map - no pixels of its own.
 void Shade(Ctx& ctx, const Frame& dst);

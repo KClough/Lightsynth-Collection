@@ -123,6 +123,7 @@ static bool Run(vlm2::Ctx& ctx, int routine, int variant, const vlm2::Frame& s, 
   else if (routine == 2 && variant == 3) vlm2::Shade(ctx, d);
   else if (routine == 9) vlm2::Oscillators(ctx);
   else if (routine == 3) vlm2::Warp(ctx, s, d);
+  else if (routine == 4) vlm2::Discs(ctx, d);
   else if (routine == 0) {}  // the marker: no code
   else return false;
   return true;
@@ -240,7 +241,8 @@ static int Records(const fs::path& dir, int only, const vlm2::Bank* bank) {
         const int ro = int(r->second.tag & 0xFF);
         if (ro == 9) {
           if (!(r->second.local.U32(0x201000B8) >> 8 & 1)) return false;
-        } else if (ro >= 1 && ro <= 6) return true;
+        } else if (ro == 2 && (r->second.tag >> 8 & 0xFF) == 2) return false;  // 2.2: linpixctl $00400000
+        else if (ro >= 1 && ro <= 6) return true;
         else if (ro == 10) return true;
       }
     }
@@ -266,7 +268,7 @@ static int Records(const fs::path& dir, int only, const vlm2::Bank* bank) {
       const vlm2::Frame s{src.data(), 360}, d{out.data(), 360};
       if (routine == 9) memcpy(ctx.m.b, before.local.b, 0x80);  // the header area (palette) as it was before the record
       const bool have = Run(ctx, routine, variant, s, d) && routine != 0;
-      const int id = routine * 100 + (routine == 1 || routine == 2 || routine >= 7 ? variant : 0);
+      const int id = routine * 100 + (routine == 1 || routine == 2 || routine == 4 || routine >= 7 ? variant : 0);
       if (!have || (only >= 0 && routine != only)) continue;
       if (routine == 9) {  // no pixels: the header area / palette (in words) against the dump's local memory
         long changed = 0, wrong = 0;
