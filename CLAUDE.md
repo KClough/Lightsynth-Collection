@@ -312,7 +312,13 @@ Edit / Write tools: Python edit scripts in shell heredocs have turned "\n" in C+
   row left alone (175 x 119). Layer 1.2 = a 16 x 16 bank texture (record word 9), quadratic u / v steps, keyed by
   its own Y: dst + (tex - dst) * texY; u (not v) skips one step at each 64-pixel chunk. Routine 2.3 paints texel
   clusters into that texture and DMAs it back into the bank (the bank is state). Rays (7) change no pixels by
-  themselves.
+  themselves. Layer 1.1 (all 13 effects) = the previous frame moved by word 2 (DMA coordinates, 11 bits) and
+  pulled toward colour word 3 by word 4: c + (src - c) * k; rows past 119 read as black 10808000 (never drawn).
+  Layer 1.3 (all 22) = word 2 DMA-filled in 8 x 4 blocks (area rounded up); word 14 = a b: four clipped bars
+  instead (a border), written into the local record. vlm2test --chain runs every routine done (Run(): one
+  dispatch for --records and --chain), carrying the palette ($20100048..) and the pixel mode from record to
+  record: effects 0, 2, 6, 13, 24, 30, 37, 44 all frames identical over 4 s. 127 of 152 effects use only exact
+  routines; left: 3 (0000.0003, 12 effects), 4 (0031.0004 / 0104, 15), 2.2 (effect 112).
 
 ## The 8-bit light synths (psychedelia.exe / colourspace.exe)
 - src/synth8_main.cpp: one program, the title from its file name (one object library synth8, two targets with

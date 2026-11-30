@@ -23,6 +23,7 @@ struct Local {
 struct Frame {
   uint8_t* px = nullptr;  // 4 bytes a pixel
   int stride = 0;         // pixels a row
+  int rows = 120;         // rows there are (the drawn view; the N501's buffers have 240)
 };
 
 // What the routines share from record to record: the renderer's local memory and the bank (textures and shapes the
@@ -39,9 +40,10 @@ struct Ctx {
 // Record type 0030, routine 5: the feedback. The record is at $20100080; src = the previous frame.
 void Feedback(Ctx& ctx, const Frame& src, const Frame& dst);
 
-// Record type 0010, routine 1: the layers (tag bits 8-15 = variant). Variant 2: a 16 x 16 texture from the bank,
-// mapped with quadratic steps, keyed into the frame by its own brightness.
-void Layer(Ctx& ctx, const Frame& dst);
+// Record type 0010, routine 1: the layers (tag bits 8-15 = variant). Variant 1: the previous frame (src), moved and
+// pulled toward a colour. Variant 2: a 16 x 16 texture from the bank, mapped with quadratic steps, keyed into the
+// frame by its own brightness. Variant 3: a flat fill in 8 x 4 blocks (or four bars: a border).
+void Layer(Ctx& ctx, const Frame& src, const Frame& dst);
 
 // Record type 0071, routine 6: the object - the shape stream at bank offset word 7 (points, pen up, colours: what
 // routine 7 builds, or a built-in shape) drawn as soft round-ended lines, coloured from word 2 to word 3 along each.

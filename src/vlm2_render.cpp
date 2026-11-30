@@ -351,11 +351,74 @@ void LayerTexture(Ctx& ctx, const Frame& dst) {
   }
 }
 
+// Variant 1 ($2030050C): the previous frame, moved by word 2 (x << 16 | y, added to the source position as DMA
+// coordinates: 11 bits each, wrapping through the 360-wide buffer), pulled toward colour word 3 by word 4 (2.30, top
+// half): c + (src - c) * k. Nothing without a previous frame.
+void LayerCopy(Ctx& ctx, const Frame& src, const Frame& dst) {
+  Local& m = ctx.m;
+  Area ar;
+  if (!Clip(m, &ar)) return;
+  if (m.U32(0x201001A8) == 0) return;
+  ctx.chnorm = true;
+  const uint32_t off = m.U32(kRec + 8);
+  const int32_t dx = int32_t(off >> 16), dy = int32_t(off & 0xFFFF);
+  const Px c = Load(m.U32(kRec + 0xC));
+  const int32_t k = int32_t(m.U32(kRec + 0x10)) >> 16;
+  for (int32_t y = ar.y; y < ar.y + ar.h; ++y)
+    for (int32_t x = ar.x; x < ar.x + ar.w; ++x) {
+      const uint32_t sx = uint32_t(x + dx) & 0x7FF, sy = uint32_t(y + dy) & 0x7FF;
+      const size_t at = size_t(sy) * size_t(src.stride) + sx;  // linear, as the DMA addresses it
+      const uint32_t s = at < size_t(src.stride) * size_t(src.rows)
+                               ? Get(src, int(at % size_t(src.stride)), int(at / size_t(src.stride)))
+                               : 0x10808000;  // rows never drawn: black, as cleared
+      const Px p = Load(s);
+      Px o;
+      for (int ch = 0; ch < 3; ++ch) o.c[ch] = int16_t(c.c[ch] + Scale(k, int16_t(p.c[ch] - c.c[ch])));
+      Put(dst, x, y, Store(o, s));
+    }
+}
+
+// Variant 3 ($20300696): word 2 written as it is (a DMA fill) over the area in 8 x 4 blocks - so the area rounded up
+// to whole blocks (rows by DMA's y, 8 bits). Word 14 nonzero (left half a, right half b): four bars instead, each
+// clipped and filled - (x, y, a, h), (w - a, y, a + 6, h), (x, y, w, b), (x, h - b - 4, w, a + 6) from words 0 / 1
+// = y << 16 | x, h << 16 | w - written into the record, so the next band starts from the last bar.
+void LayerFill(Ctx& ctx, const Frame& dst) {
+  Local& m = ctx.m;
+  auto fill = [&]() {
+    Area ar;
+    if (!Clip(m, &ar)) return;
+    const uint32_t colour = m.U32(kRec + 8);
+    for (int32_t by = 0; by < ar.h; by += 4)
+      for (int32_t bx = 0; bx < ar.w; bx += 8)
+        for (int32_t j = 0; j < 4; ++j)
+          for (int32_t i = 0; i < 8; ++i) {
+            const int32_t y = ((ar.y + by) & 0xFF) + j, x = ar.x + bx + i;
+            if (x >= 0 && x < dst.stride && y < dst.rows) Put(dst, x, y, colour);
+          }
+  };
+  const uint32_t bars = m.U32(kRec + 0x38);
+  if (!bars) { fill(); return; }
+  const uint32_t a = bars >> 16, b = bars & 0xFFFF;
+  const uint32_t w0 = m.U32(kRec), w1 = m.U32(kRec + 4);
+  const uint32_t x = w0 & 0xFFFF, y = w0 >> 16, w = w1 & 0xFFFF, h = w1 >> 16;
+  auto bar = [&](uint32_t bx, uint32_t by, uint32_t bw, uint32_t bh) {
+    m.Set(kRec, by << 16 | (bx & 0xFFFF));
+    m.Set(kRec + 4, bh << 16 | (bw & 0xFFFF));
+    fill();
+  };
+  bar(x, y, a, h);
+  bar(w - a, y, a + 6, h);
+  bar(x, y, w, b);
+  bar(x, h - b - 4, w, a + 6);
+}
+
 }  // namespace
 
-void Layer(Ctx& ctx, const Frame& dst) {
+void Layer(Ctx& ctx, const Frame& src, const Frame& dst) {
   const int variant = int(ctx.m.U32(kRec + 0x3C) >> 8 & 0xFF);
-  if (variant == 2) LayerTexture(ctx, dst);
+  if (variant == 1) LayerCopy(ctx, src, dst);
+  else if (variant == 2) LayerTexture(ctx, dst);
+  else if (variant == 3) LayerFill(ctx, dst);
 }
 
 // ---- the object (routine 6): soft thick lines along a shape stream

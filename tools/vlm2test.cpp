@@ -101,6 +101,32 @@ static bool LoadRec(const fs::path& p, Rec& r) {
   return ok;
 }
 
+// Local memory from here on is the palette (routine 9 writes it, others read it); below: the bank header's copy.
+constexpr size_t kPalette = 0x48;
+
+// The record as it came (some routines change their local copy, e.g. 8.4's phases, 1.3's bars): from the descriptor
+// in the bank before it ran ($20100198 = its offset; record k-1 at + 64 (k-1)), when the tag there matches.
+static void AsItCame(vlm2::Ctx& ctx, const Rec& before, uint32_t k) {
+  const size_t at = size_t(ctx.m.U32(0x20100198)) + 64 * size_t(k - 1);
+  if (at + 64 <= before.bank.size() && memcmp(&before.bank[at + 0x3C], &ctx.m.b[0xBC], 4) == 0)
+    memcpy(&ctx.m.b[0x80], &before.bank[at], 64);
+}
+
+// One record by our renderer; false = not ours yet. (Routine 9 needs its header area seeded: the callers do it.)
+static bool Run(vlm2::Ctx& ctx, int routine, int variant, const vlm2::Frame& s, const vlm2::Frame& d) {
+  if (routine == 5) vlm2::Feedback(ctx, s, d);
+  else if (routine == 1 && variant >= 1 && variant <= 3) vlm2::Layer(ctx, s, d);
+  else if (routine == 6) vlm2::Object(ctx, d);
+  else if (routine == 7) vlm2::Rays(ctx);
+  else if (routine == 8) vlm2::Figure(ctx);
+  else if (routine == 10) vlm2::FigureDots(ctx, d);
+  else if (routine == 2 && variant == 3) vlm2::Shade(ctx, d);
+  else if (routine == 9) vlm2::Oscillators(ctx);
+  else if (routine == 0) {}  // the marker: no code
+  else return false;
+  return true;
+}
+
 // --chain=<records dir> [--out=<dir>]: whole frames on our own: three frame buffers in turn (a job's target holds the
 // frame finished three jobs before) and our own bank, carried from frame to frame; from the recording only each
 // record's inputs (MPE2's local memory: the record as MPE3 animated it, the audio blocks). The first frames start
@@ -118,6 +144,9 @@ static int Chain(const fs::path& dir, const fs::path& out) {
   std::vector<uint8_t> bank;
   int frames = 0, exact_frames = 0;
   long wrong_px = 0;
+  // carried from record to record: the palette area (the colour oscillators' output) and the pixel mode
+  uint8_t carry_palette[0x80 - kPalette] = {};
+  bool have_carry = false, chnorm = true;
   for (auto& [f, ks] : files) {
     if (!ks.count(0) || ks.size() < 2) continue;
     Rec r0;
@@ -133,7 +162,9 @@ static int Chain(const fs::path& dir, const fs::path& out) {
     if (auto p = ours.find((f - 3) & 0x7FFF); p != ours.end()) px = p->second;
     if (bank.empty()) bank = r0.bank;
     if (bank.empty()) { fprintf(stderr, "chain: needs version 2 dumps (with the bank)\n"); return 1; }
-    Rec want;
+    if (!have_carry) memcpy(carry_palette, &r0.local.b[kPalette], sizeof carry_palette);  // the first frame's
+    have_carry = true;
+    Rec want, before = r0;
     bool ok = true;
     for (auto& [k, path] : ks) {
       if (k == 0) continue;
@@ -142,17 +173,20 @@ static int Chain(const fs::path& dir, const fs::path& out) {
       const int routine = int(r.tag & 0xFF), variant = int(r.tag >> 8 & 0xFF);
       vlm2::Ctx ctx;
       ctx.m = r.local;
+      AsItCame(ctx, before, k);
+      memcpy(&ctx.m.b[kPalette], carry_palette, sizeof carry_palette);
+      ctx.chnorm = chnorm;
       ctx.bank = bank.data();
       ctx.bank_size = bank.size();
       const vlm2::Frame s{src.data(), 360}, d{px.data(), 360};
-      if (routine == 5) vlm2::Feedback(ctx, s, d);
-      else if (routine == 1 && variant == 2) vlm2::Layer(ctx, d);
-      else if (routine == 6) vlm2::Object(ctx, d);
-      else if (routine == 7) vlm2::Rays(ctx);
-      else if (routine == 2 && variant == 3) vlm2::Shade(ctx, d);
-      else if (routine == 0) {}  // the marker: no code
-      else { printf("frame %u: record %u is %d.%d - not ours yet\n", f, k - 1, routine, variant); ok = false; }
+      if (!Run(ctx, routine, variant, s, d)) {
+        printf("frame %u: record %u is %d.%d - not ours yet\n", f, k - 1, routine, variant);
+        ok = false;
+      }
+      memcpy(carry_palette, &ctx.m.b[kPalette], sizeof carry_palette);
+      chnorm = ctx.chnorm;
       if (k == ks.rbegin()->first) want = std::move(r);
+      else before = std::move(r);
     }
     if (!ok) return 1;
     long wrong = 0;
@@ -227,26 +261,10 @@ static int Records(const fs::path& dir, int only, const vlm2::Bank* bank) {
       if (live.empty() && bank) live = bank->bytes;
       if (!live.empty()) { ctx.bank = live.data(); ctx.bank_size = live.size(); }
       ctx.chnorm = chnorm_before(f, k);
-      // The record as it came (some routines change their local copy, e.g. 8.4's phases): from the descriptor in the
-      // bank ($20100198 = its offset; record k-1 at + 64 (k-1)), when the tag there matches.
-      {
-        const size_t at = size_t(after.local.U32(0x20100198)) + 64 * size_t(k - 1);
-        if (at + 64 <= before.bank.size() && memcmp(&before.bank[at + 0x3C], &after.local.b[0xBC], 4) == 0)
-          memcpy(&ctx.m.b[0x80], &before.bank[at], 64);
-      }
+      AsItCame(ctx, before, k);
       const vlm2::Frame s{src.data(), 360}, d{out.data(), 360};
-      bool have = true;
-      if (routine == 5) vlm2::Feedback(ctx, s, d);
-      else if (routine == 1 && variant == 2) vlm2::Layer(ctx, d);
-      else if (routine == 6) vlm2::Object(ctx, d);
-      else if (routine == 7) vlm2::Rays(ctx);
-      else if (routine == 8) vlm2::Figure(ctx);
-      else if (routine == 10) vlm2::FigureDots(ctx, d);
-      else if (routine == 2 && variant == 3) vlm2::Shade(ctx, d);
-      else if (routine == 9) {
-        memcpy(ctx.m.b, before.local.b, 0x80);  // the header area (palette) as it was before the record
-        vlm2::Oscillators(ctx);
-      } else have = false;
+      if (routine == 9) memcpy(ctx.m.b, before.local.b, 0x80);  // the header area (palette) as it was before the record
+      const bool have = Run(ctx, routine, variant, s, d) && routine != 0;
       const int id = routine * 100 + (routine == 1 || routine == 2 || routine >= 7 ? variant : 0);
       if (!have || (only >= 0 && routine != only)) continue;
       if (routine == 9) {  // no pixels: the header area / palette (in words) against the dump's local memory
