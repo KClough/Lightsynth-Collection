@@ -241,6 +241,32 @@ Edit / Write tools: Python edit scripts in shell heredocs have turned "\n" in C+
   pad / mode every 60 frames. Window: --winsize=WxH --frameshot=F:x.bmp (quits after). Silence = black picture.
 - Not done: file playback / drag and drop, the edit mode (Pause; mwenge's hack), why bank 9 is dark.
 
+## VLM-2 (Nuon, 2000) - research, not in the collection yet
+- Goal: a native VLM-2 (as the Tempest Collection's native T3K). VLM-2 lives in the Samsung DVD-N501's firmware
+  (the Presentation Engine, PE); MoparStephen's github.com/MoparStephen/VLM2-Nuon (MIT) runs it in Nuance from a
+  BIOS v1.2 dump (PE 1.3.45) and documents it (docs/technical-notes.md: control API, effect bank, records,
+  parameter programs, beat detection). Never in git or a release: the firmware, anything made from it.
+- Ours: the N501 firmware UPDATE (Private\VLM2\nuon.zip: NUON.CD, BIOS ROM 1.3.52, PE 1.3.51) - a 2 MB flash image
+  inside its updater. Private\VLM2\README.txt: where it is, the 1.3.45 -> 1.3.51 address map (VLM code +0x20,
+  its data +0x490, bss +0x480, bank +0x484), VLM2-151\ (his release with vlm2run.cof ported by tools\port151.py
+  there: the 58 PE addresses in his prebuilt runner remapped; no NUON SDK needed) and the full PE disassembly.
+- Nuance for this: third_party\NuanceResurrection (not in git) = a copy of the Tempest Collection's vendored Nuance
+  (its commit 179bc1d) + three changes: the pixel-store Y fix (ExecuteMEM.cpp: a negative Y stores $00, upstream
+  PR by MoparStephen, checked on real hardware: effects 92 / 99 / 147 / 148), the lookup tables also built without
+  GL (libretro.cpp InitTablesOnce), and a writable zero cell for addresses below $20000000
+  (NuonEnvironment.cpp: clang put the const one in read-only data; the runner stores through a null pointer at
+  start). tools\build_nuance.bat -> build_nuance\nuance_libretro.dll.
+- build\vlm2rec.exe (tools/vlm2rec.cpp): reference frames, headless and deterministic (two runs byte-identical).
+  Emulated timing, 400000 rounds a field (= a frame every 3 fields, 20 fps as the N501; the core's 200000 gave
+  4); it plays the host side of the runner's live-audio mailbox ($80700000) from --music (48 kHz, 800 frames a
+  field) and reads each finished frame from VLM's own framebuffer (env at [$806302CC], index [$80630230] - no OSD);
+  frames.csv has the PE's frame number ([$80630238]: +1 each frame = none missed). Effects by the runner's A / B
+  taps, hold by NUON (checked through _autoHold in vlm2app.cof's symbols). PE 1.3.51 only (checks the version).
+  build\vlm2rec.exe --cof=Private\VLM2\VLM2-151\vlm2run.cof --out=logs\vlm2rec\x --music=logs\test120.wav
+  [--effect=E --seconds=S --every=N | --survey[=A-B] --warm=2.5] [--raw (176x120 YCrCb .ycc)] [--width=180]
+  [--press=F:a|b|nuon|start|l|r|up|down|left|right|cup|cdown|cleft|cright[:len]] [--rounds=N] [--verbose].
+  Full survey (152 effects, sheet_*.bmp contact sheets): ~3 min. Matches MoparStephen's survey effect for effect.
+
 ## The 8-bit light synths (psychedelia.exe / colourspace.exe)
 - src/synth8_main.cpp: one program, the title from its file name (one object library synth8, two targets with
   their own icons; --title= overrides). kTitles: core DLL, disk names, core options, preset keys, symmetry / pattern

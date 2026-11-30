@@ -61,6 +61,11 @@ target_link_libraries(lightsynth PRIVATE lscommon d3d11 dxgi dwmapi windowsapp)
 add_executable(mixtest WIN32 src/mix_test.cpp src/mix_capture.cpp)
 target_link_libraries(mixtest PRIVATE lscommon d3d11 dxgi dwmapi windowsapp)
 
+# VLM-2 (Nuon) reference recorder: runs the user's VLM-2 runner headless in build_nuance\nuance_libretro.dll
+# (tools\build_nuance.bat) and saves the frames VLM-2 finishes (tools/vlm2rec.cpp).
+add_executable(vlm2rec tools/vlm2rec.cpp src/miniaudio_impl.cpp)
+target_include_directories(vlm2rec PRIVATE third_party/miniaudio)
+
 add_custom_target(synth8_cores ALL
   COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/third_party/vice-libretro/vice_x64_libretro.dll"
           "${CMAKE_SOURCE_DIR}/third_party/libretro-atari800/atari800_libretro.dll" "${CMAKE_BINARY_DIR}"

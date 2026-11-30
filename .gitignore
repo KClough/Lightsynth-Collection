@@ -26,3 +26,4 @@ neon/generated/trimmed/
 *.xex
 # the original project brief (kept locally)
 Lightsynth project.txt
+build_nuance/
