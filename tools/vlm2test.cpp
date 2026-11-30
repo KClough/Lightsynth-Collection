@@ -122,6 +122,7 @@ static bool Run(vlm2::Ctx& ctx, int routine, int variant, const vlm2::Frame& s, 
   else if (routine == 10) vlm2::FigureDots(ctx, d);
   else if (routine == 2 && variant == 3) vlm2::Shade(ctx, d);
   else if (routine == 9) vlm2::Oscillators(ctx);
+  else if (routine == 3) vlm2::Warp(ctx, s, d);
   else if (routine == 0) {}  // the marker: no code
   else return false;
   return true;

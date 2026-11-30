@@ -1715,4 +1715,95 @@ void Rays(Ctx& ctx) {
   st.End();
 }
 
+// ---- routine 3: the warp - the previous frame resampled through a sine displacement, toward a colour
+namespace {
+
+constexpr uint32_t kWarpTile = 0x201007F0, kWarpOut = 0x20100A00, kWarpSine = 0x20100B10;
+
+// A pixel of a frame as DMA addresses it (11-bit coordinates, linear in the 360-wide buffer); rows we don't have
+// (never drawn on the N501) are black, as cleared.
+uint32_t FbRead(const Frame& f, uint32_t x, uint32_t y) {
+  const size_t at = size_t(y & 0x7FF) * size_t(f.stride) + (x & 0x7FF);
+  if (at >= size_t(f.stride) * size_t(f.rows)) return 0x10808000;
+  return Get(f, int(at % size_t(f.stride)), int(at / size_t(f.stride)));
+}
+void FbWrite(const Frame& f, uint32_t x, uint32_t y, uint32_t w) {
+  const size_t at = size_t(y & 0x7FF) * size_t(f.stride) + (x & 0x7FF);
+  if (at < size_t(f.stride) * size_t(f.rows)) Put(f, int(at % size_t(f.stride)), int(at / size_t(f.stride)), w);
+}
+
+}  // namespace
+
+// The area in 4 x 4 blocks. Each block: an 8 x 8 tile of the previous frame from 2 pixels up / left (DMA'd into
+// local memory at $201007F0; at the frame's top / left edge it starts at 0, shifted into the tile, and the two edge
+// rows / columns are filled black - even when they were read), then each pixel samples the tile (bilinear) at its
+// own place + 2 + (T[a], T[b]): T = the 64-entry sine at $20100B10 (amplitude 1.0), a = phase P >> 16, b = (P + Q)
+// >> 16; P = word 6 + word 4' * (tile x + i), Q = word 7 + word 5' * (tile y + j) (word 4' / 5' = word 4 / 5 times
+// the view's scale >> 8). Then toward the colour word 3 (or palette entry word 8 - 1) by word 2: p + (c - p) * k.
+// The block goes back through a 4 x 4 buffer ($20100A00), always whole.
+void Warp(Ctx& ctx, const Frame& src, const Frame& dst) {
+  Local& m = ctx.m;
+  if (m.U32(0x201001A8) == 0) return;
+  if (const uint32_t n = m.U32(kRec + 0x20)) m.Set(kRec + 0xC, m.U32(0x20100048 + 4 * (n - 1)));
+  Area ar;
+  if (!Clip(m, &ar)) return;
+  ctx.chnorm = true;
+  const uint32_t t = m.U32(0x20100040);
+  const int32_t sx = int32_t(t >> 16), sy = int32_t(t & 0xFFFF);
+  const int32_t r30 = Mul(sx, int32_t(m.U32(kRec + 0x10)), 8), r31 = Mul(sy, int32_t(m.U32(kRec + 0x14)), 8);
+  const int32_t k = int32_t(m.U32(kRec + 8)) >> 16;
+  const uint32_t cols = m.U32(0x20100030) >> 18 << 3, rows = m.U32(0x20100034) >> 18 << 3;
+  for (int32_t by = 0; by < ar.h; by += 4) {
+    const int32_t bh = std::min(4, ar.h - by), y = ar.y + by;
+    for (int32_t bx = 0; bx < ar.w; bx += 4) {
+      const int32_t bw = std::min(4, ar.w - bx), x = ar.x + bx;
+      // the tile
+      int32_t tx = x - 2, ty = y - 2;
+      uint32_t off = 0, flags = 0;
+      if (tx < 0) { off = uint32_t(-tx) * 4; flags |= 1; tx = 0; }
+      if (uint32_t(tx) >= cols) flags |= 2;
+      if (ty <= 0) { off += uint32_t(-ty) * 32; flags |= 4; ty = 0; }
+      if (uint32_t(ty) >= rows) flags |= 8;
+      const int th = flags & 0xC ? 6 : 8;
+      for (int r = 0; r < th; ++r)
+        for (int c = 0; c < 8; ++c)
+          m.Set(kWarpTile + off + uint32_t(r * 8 + c) * 4, FbRead(src, uint32_t(tx + c), uint32_t(ty + r)));
+      auto fill_rows = [&](int r0) {
+        for (int i = 0; i < 16; ++i) m.Set(kWarpTile + uint32_t(r0 * 32 + i * 4), 0x10808000);
+      };
+      auto fill_cols = [&](int c0) {
+        for (int r = 0; r < 8; ++r)
+          for (int c = 0; c < 2; ++c) m.Set(kWarpTile + uint32_t(r * 32 + (c0 + c) * 4), 0x10808000);
+      };
+      if (flags & 4) fill_rows(0);
+      if (flags & 8) fill_rows(6);
+      if (flags & 1) fill_cols(0);
+      if (flags & 2) fill_cols(6);
+      // the pixels
+      auto at = [&](int32_t u, int32_t v) {
+        return Load(m.U32(kWarpTile + ((uint32_t(v) >> 16 & 7) * 8 + (uint32_t(u) >> 16 & 7)) * 4));
+      };
+      const Px col = Load(m.U32(kRec + 0xC));
+      int32_t q = int32_t(m.U32(kRec + 0x1C)) + Mul(r31, ty, 0);
+      for (int32_t j = 0; j < bh; ++j, q += r31) {
+        int32_t p = int32_t(m.U32(kRec + 0x18)) + Mul(r30, tx, 0);
+        for (int32_t i = 0; i < bw; ++i, p += r30) {
+          const int32_t ta = int32_t(m.U32(kWarpSine + (uint32_t(p) >> 16 & 63) * 4));
+          const int32_t tb = int32_t(m.U32(kWarpSine + (uint32_t(p + q) >> 16 & 63) * 4));
+          const int32_t u = 0x20000 + i * 0x10000 + ta, v = 0x20000 + j * 0x10000 + tb;
+          const Px s = Bilinear(at(u, v), at(u + 0x10000, v), at(u, v + 0x10000), at(u + 0x10000, v + 0x10000),
+                                (u >> 2) & 0x3FFF, (v >> 2) & 0x3FFF);
+          Px o;
+          for (int ch = 0; ch < 3; ++ch) o.c[ch] = int16_t(s.c[ch] + Scale(k, int16_t(col.c[ch] - s.c[ch])));
+          const uint32_t a = kWarpOut + uint32_t(j * 4 + i) * 4;
+          m.Set(a, Store(o, m.U32(a)));
+        }
+      }
+      for (int j = 0; j < 4; ++j)
+        for (int i = 0; i < 4; ++i)
+          FbWrite(dst, uint32_t(x + i), uint32_t(y + j), m.U32(kWarpOut + uint32_t(j * 4 + i) * 4));
+    }
+  }
+}
+
 }  // namespace vlm2

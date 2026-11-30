@@ -65,6 +65,10 @@ void FigureDots(Ctx& ctx, const Frame& dst);
 // at $20100048 + 4 * (word 14 >> 16) from four cosines each (words 0, 1 = phases, 2 = levels), RGB -> YCrCb.
 void Oscillators(Ctx& ctx);
 
+// Record type 0000.0003, routine 3: the warp - the previous frame (src) resampled in 4 x 4 blocks through a sine
+// displacement (two phases from the record), pulled toward a colour.
+void Warp(Ctx& ctx, const Frame& src, const Frame& dst);
+
 // Record type 0011, routine 2: the shaded areas (tag bits 8-15 = variant). Variant 3: paints into a bank texture
 // (fades it, then four audio-sized marks) for the layer (1.2) to map - no pixels of its own.
 void Shade(Ctx& ctx, const Frame& dst);
