@@ -25,6 +25,11 @@ Not in the collection (yet):
   DMA), feeds a 256-point spectrum + 64-frame waveform + onsets, picks effects via VLM_EFFECT; picture 175x119
   YCrCb at ~20 fps. Its licence is not chosen yet: read it for understanding, re-implement rather than copy. Ours
   on top would be the loopback analysis, upscaling, CRT++ trails, pad controls. Needs the firmware file.
+  2026-11-30: going native instead (as native T3K) - the user supplies the N501 update (nuon.zip, PE 1.3.51);
+  MoparStephen's VLM2-Nuon (MIT) is the reference. Done: headless deterministic reference recorder (vlm2rec),
+  firmware loader + bank parser (vlm2core), renderer test harness (vlm2test --pairs). Next: CPU renderer routines
+  5 / 7 / 6 bit-exact, then the programs + analysis, then a GPU renderer. CLAUDE.md "VLM-2 (Nuon)"; the working
+  handoff (firmware-specific details) is Private\VLM2\HANDOFF.md.
 
 ## Shared pieces
 1. Music: Neon's analysis as one library (src/music.cpp: miniaudio WASAPI loopback, 2048 FFT, 20 log bands,

@@ -78,6 +78,7 @@ static int16_t State(unsigned port, unsigned dev, unsigned, unsigned id) {
 static uint8_t* g_sys = nullptr;  // system bus $80000000
 static size_t g_sys_size = 0;
 static uint8_t* g_main = nullptr;  // main bus $40000000
+static uint8_t* g_mpe2 = nullptr;  // MPE2 (the renderer) local memory, $20000000 + (addr & 0x7FFFFF)
 static size_t g_main_size = 0;
 
 static uint8_t* Ptr(uint32_t a, size_t n) {
@@ -102,6 +103,9 @@ constexpr uint32_t kShowIndex = 0x80630230;
 constexpr uint32_t kEnvPtr = 0x806302CC;
 constexpr uint32_t kPeFrame = 0x80630238;     // the frame number VLMTick sends the renderer (mod 0x8000)
 constexpr uint32_t kParams = 0x8066557C;      // VLM parameters: 0 gain, 1/2 stick, 3 beat post, 5 beat detect
+constexpr uint32_t kBank = 0x80637EA0;        // VLM-2's built-in effect bank (descriptors are edited in place)
+constexpr uint32_t kAudio = 0x806302D0;       // audio buffer: scaled / raw / slew spectra, levels, envelopes
+constexpr uint32_t kPacket = 0x80665560;      // the comm packet VLMTick sends MPE2: target fb, audio, blob, frame|effect
 constexpr uint32_t kMailbox = 0x80700000;
 constexpr uint32_t kMagic = 0x564C4D41;       // 'VLMA'
 constexpr int kRate = 48000, kPerField = 800;
@@ -148,7 +152,7 @@ struct Opts {
   // 400000 rounds a field: VLM-2 finishes a frame every 3 fields (20 fps, its pace on the N501); the core's
   // default (200000, for Tempest 3000) gave every 4.
   double seconds = 10, warm = 2.5, rounds = 400000;
-  bool survey = false, raw = false;
+  bool survey = false, raw = false, state = false;
   int survey_a = 0, survey_b = -1;
   std::vector<Press> presses;
 };
@@ -248,6 +252,38 @@ struct Rec {
     return true;
   }
   uint32_t last_fb = 0;  // the buffer `last` came from (SaveRaw)
+
+  // --state: everything the renderer works from, right after the VLMTick that returned frame N-1 and sent frame N's
+  // job (so state N-1 + its framebuffers -> the finished frame in state N). Little-endian header, then the machine's
+  // big-endian bytes as they are:
+  //   'V2ST' version=1 field pe_frame effect fbBase fbSize fbCount fbFinished nrec packet[4]
+  //   bank header 0x80 | audio buffer 0x800 ($806302D0) | descriptor nrec*64 (in place in the bank) |
+  //   MPE2 DTRAM $20100000..+0x1000 | the fbCount framebuffers, 360x240x4 each
+  void SaveState(const fs::path& p) {
+    const uint32_t env = Rd(kEnvPtr), base = Rd(env), size = Rd(env + 4), count = Rd(env + 8);
+    const uint32_t eff = Rd(kCurEffect), et = Rd(kBank + 0x14), desc = Rd(kBank + et + eff * 16);
+    uint32_t nrec = 0;
+    while (nrec < 32 && Rd(kBank + desc + nrec * 64 + 60) != 0x800000FF) ++nrec;
+    FILE* fp = _wfopen(p.c_str(), L"wb");
+    if (!fp) return;
+    const uint32_t hdr[14] = {0x54533256, 1, uint32_t(field), Rd(kPeFrame), eff, base, size, count, last_fb, nrec,
+                              Rd(kPacket), Rd(kPacket + 4), Rd(kPacket + 8), Rd(kPacket + 12)};
+    fwrite(hdr, 4, 14, fp);
+    auto block = [&](uint32_t a, size_t n) {
+      const uint8_t* q = Ptr(a, n);
+      std::vector<uint8_t> z;
+      if (!q) { z.assign(n, 0); q = z.data(); }
+      fwrite(q, 1, n, fp);
+    };
+    block(kBank, 0x80);
+    block(kAudio, 0x800);
+    block(kBank + desc, nrec * 64);
+    std::vector<uint8_t> dt(0x1000, 0);
+    if (g_mpe2) memcpy(dt.data(), g_mpe2 + 0x100000, dt.size());
+    fwrite(dt.data(), 1, dt.size(), fp);
+    for (uint32_t i = 0; i < count && i < 8; ++i) block(base + i * size, 360 * 240 * 4);
+    fclose(fp);
+  }
 
   void SaveRaw(const fs::path& p) {
     const uint8_t* px = Ptr(last_fb, 360 * 120 * 4);
@@ -409,6 +445,7 @@ int wmain(int argc, wchar_t** wargv) {
     else if (Arg(a.c_str(), "--warm", v)) o.warm = atof(v.c_str());
     else if (Arg(a.c_str(), "--rounds", v)) o.rounds = atof(v.c_str());
     else if (Arg(a.c_str(), "--raw", v)) o.raw = true;
+    else if (Arg(a.c_str(), "--state", v)) o.state = true;
     else if (Arg(a.c_str(), "--verbose", v)) g_verbose = true;
     else if (Arg(a.c_str(), "--survey", v)) {
       o.survey = true;
@@ -466,6 +503,11 @@ int wmain(int argc, wchar_t** wargv) {
   g_sys = get_mem(0, &g_sys_size);
   g_main = get_mem(1, &g_main_size);
   {
+    size_t n = 0;
+    g_mpe2 = get_mem(4, &n);
+    if (n < 0x101000) g_mpe2 = nullptr;
+  }
+  {
     char ver[24] = {};
     if (const uint8_t* p = Ptr(kPeVersion, 20)) memcpy(ver, p, 20);
     if (strncmp(ver, "PE version 1.3.51", 17) != 0) {
@@ -510,8 +552,12 @@ int wmain(int argc, wchar_t** wargv) {
     int k = 0;
     while (r.field < end) {
       if (!r.Step()) continue;
-      if (k++ % o.every) continue;
       char name[48];
+      if (o.state) {  // every frame (pairs of consecutive ones are the renderer's tests), named by the PE's number
+        snprintf(name, sizeof name, "s%05u.vst", Rd(kPeFrame));
+        r.SaveState(o.out / name);
+      }
+      if (k++ % o.every) continue;
       snprintf(name, sizeof name, "f%06d_e%03u.bmp", r.field, Rd(kCurEffect));
       SaveBmp(o.out / name, r.last);
       if (o.raw) { snprintf(name, sizeof name, "f%06d_e%03u.ycc", r.field, Rd(kCurEffect)); r.SaveRaw(o.out / name); }

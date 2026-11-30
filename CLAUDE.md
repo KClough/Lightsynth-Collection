@@ -266,6 +266,24 @@ Edit / Write tools: Python edit scripts in shell heredocs have turned "\n" in C+
   [--effect=E --seconds=S --every=N | --survey[=A-B] --warm=2.5] [--raw (176x120 YCrCb .ycc)] [--width=180]
   [--press=F:a|b|nuon|start|l|r|up|down|left|right|cup|cdown|cleft|cright[:len]] [--rounds=N] [--verbose].
   Full survey (152 effects, sheet_*.bmp contact sheets): ~3 min. Matches MoparStephen's survey effect for effect.
+  --state (record mode): a .vst per frame (src/vlm2_state.h: the job MPE2 got - descriptor as the controller left
+  it, comm packet, bank header, audio buffer, MPE2 DTRAM, the framebuffers).
+- Native, in progress (vlm2core: src/vlm2_firmware / vlm2_bank / vlm2_state; miniz from libchdr's deps):
+  LoadFirmware takes nuon.zip / NUON.CD / a flash dump (finds the packed PE by its COFF header, entry $805A0000;
+  version from "verinfo"; PE 1.3.51 and 1.3.45 known: bank address per version), ParseBank = effects, records,
+  programs, routine load table. build\vlm2test.exe --firmware=Private\VLM2\nuon.zip --list matches vlmdump.py's
+  headers line for line; --pairs=<state dir> = the renderer tests: state N's job + its source -> state N+1's
+  finished frame. The renderer starts a job as soon as VLMTick sends it, so a state's own copy of its target may
+  be part drawn: the target's contents before the job = state N-2's finished frame (three buffers in turn).
+  Baseline ("previous frame" as the renderer), effect 52: 1.4% exact pixels.
+- Renderer (MPE2) as read so far (Private\VLM2\extract151\ov*.dis: each routine image disassembled at $20300000;
+  the 0x4DC-byte kernel is the same in all, the routine's handler at $203004DC): the kernel takes the job from
+  MPE3, DMAs the bank header to $20100000, walks the records (tag low byte = routine, $FE skip, $FF end); tag bit 16
+  set = handler called once, clear = once per band of header +0x20 rows ($20100034 = last row << 16 | first),
+  bands shared between MPEs by header +0x24; replies $BABE + frame. Feedback (5): affine from zoom / rotation /
+  shift through its own sine / cosine ($20300E4C) and reciprocal ($20300E06), bilinear per pixel, then the fade.
+  Effect recipes by routine: 7 5 0 6 (rays, feedback, marker, object) = 52 effects, + a second object 9 more - the
+  first target (routines 7, 5, 6).
 
 ## The 8-bit light synths (psychedelia.exe / colourspace.exe)
 - src/synth8_main.cpp: one program, the title from its file name (one object library synth8, two targets with
