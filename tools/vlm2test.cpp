@@ -6,6 +6,8 @@
 //     target = N+1's finished buffer; the other buffers untouched) and scores a renderer against the real frames
 //     over the 176x120 view: exact pixels, mean |difference| per channel. Renderer for now: "previous frame" (the
 //     baseline the real routines improve on).
+//   vlm2test --records=<dir> [--routine=N] [--firmware=]: each record of our routines against the dumps (see Records)
+//   vlm2test --chain=<dir> [--out=<dir>]: whole frames by our renderer alone, against the N501's (see Chain)
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <algorithm>
@@ -99,6 +101,87 @@ static bool LoadRec(const fs::path& p, Rec& r) {
   return ok;
 }
 
+// --chain=<records dir> [--out=<dir>]: whole frames on our own: three frame buffers in turn (a job's target holds the
+// frame finished three jobs before) and our own bank, carried from frame to frame; from the recording only each
+// record's inputs (MPE2's local memory: the record as MPE3 animated it, the audio blocks). The first frames start
+// from the recording's buffers. Each frame is compared with the N501's; --out writes both views (176 x 120 YCrCb,
+// 4 bytes a pixel) as <frame>_ours.ycc / <frame>_n501.ycc.
+static int Chain(const fs::path& dir, const fs::path& out) {
+  std::map<uint32_t, std::map<uint32_t, fs::path>> files;
+  for (auto& e : fs::directory_iterator(dir)) {
+    unsigned f = 0, k = 0;
+    if (e.path().extension() == ".rec" && sscanf(e.path().filename().string().c_str(), "r%u_%u.rec", &f, &k) == 2)
+      files[f][k] = e.path();
+  }
+  if (!out.empty()) fs::create_directories(out);
+  std::map<uint32_t, std::vector<uint8_t>> ours;  // finished frames
+  std::vector<uint8_t> bank;
+  int frames = 0, exact_frames = 0;
+  long wrong_px = 0;
+  for (auto& [f, ks] : files) {
+    if (!ks.count(0) || ks.size() < 2) continue;
+    Rec r0;
+    if (!LoadRec(ks.at(0), r0)) return 1;
+    std::vector<uint8_t> src;
+    if (auto p = ours.find((f - 1) & 0x7FFF); p != ours.end()) src = p->second;
+    else if (auto q = files.find((f - 1) & 0x7FFF); q != files.end() && !q->second.empty()) {
+      Rec last;
+      if (!LoadRec(q->second.rbegin()->second, last)) return 1;
+      src = last.px;
+    } else continue;
+    std::vector<uint8_t> px = r0.px;
+    if (auto p = ours.find((f - 3) & 0x7FFF); p != ours.end()) px = p->second;
+    if (bank.empty()) bank = r0.bank;
+    if (bank.empty()) { fprintf(stderr, "chain: needs version 2 dumps (with the bank)\n"); return 1; }
+    Rec want;
+    bool ok = true;
+    for (auto& [k, path] : ks) {
+      if (k == 0) continue;
+      Rec r;
+      if (!LoadRec(path, r)) return 1;
+      const int routine = int(r.tag & 0xFF), variant = int(r.tag >> 8 & 0xFF);
+      vlm2::Ctx ctx;
+      ctx.m = r.local;
+      ctx.bank = bank.data();
+      ctx.bank_size = bank.size();
+      const vlm2::Frame s{src.data(), 360}, d{px.data(), 360};
+      if (routine == 5) vlm2::Feedback(ctx, s, d);
+      else if (routine == 1 && variant == 2) vlm2::Layer(ctx, d);
+      else if (routine == 6) vlm2::Object(ctx, d);
+      else if (routine == 7) vlm2::Rays(ctx);
+      else if (routine == 2 && variant == 3) vlm2::Shade(ctx, d);
+      else if (routine == 0) {}  // the marker: no code
+      else { printf("frame %u: record %u is %d.%d - not ours yet\n", f, k - 1, routine, variant); ok = false; }
+      if (k == ks.rbegin()->first) want = std::move(r);
+    }
+    if (!ok) return 1;
+    long wrong = 0;
+    for (int y = 0; y < vlm2::kViewH; ++y)
+      for (int x = 0; x < vlm2::kViewW; ++x)
+        if (memcmp(&px[(y * 360 + x) * 4], &want.px[(y * 360 + x) * 4], 3)) ++wrong;
+    ++frames;
+    exact_frames += wrong == 0;
+    wrong_px += wrong;
+    if (!out.empty()) {
+      auto save = [&](const std::vector<uint8_t>& p, const char* who) {
+        char name[64];
+        snprintf(name, sizeof name, "%05u_%s.ycc", f, who);
+        if (FILE* fp = _wfopen((out / name).c_str(), L"wb")) {
+          for (int y = 0; y < vlm2::kViewH; ++y) fwrite(&p[y * 360 * 4], 4, vlm2::kViewW, fp);
+          fclose(fp);
+        }
+      };
+      save(px, "ours");
+      save(want.px, "n501");
+    }
+    ours[f] = std::move(px);
+    ours.erase((f - 4) & 0x7FFF);
+  }
+  printf("chain: %d frames drawn by our renderer alone, %d identical to the N501's, %ld wrong pixels in all\n", frames,
+         exact_frames, wrong_px);
+  return frames && exact_frames == frames ? 0 : 1;
+}
+
 static int Records(const fs::path& dir, int only, const vlm2::Bank* bank) {
   std::map<uint32_t, std::map<uint32_t, Rec>> fr;
   for (auto& e : fs::directory_iterator(dir)) {
@@ -132,10 +215,34 @@ static int Records(const fs::path& dir, int only, const vlm2::Bank* bank) {
       else if (routine == 1 && variant == 2) vlm2::Layer(ctx, d);
       else if (routine == 6) vlm2::Object(ctx, d);
       else if (routine == 7) vlm2::Rays(ctx);
-      else have = false;
-      const int id = routine * 100 + (routine == 1 || routine == 7 ? variant : 0);
+      else if (routine == 2 && variant == 3) vlm2::Shade(ctx, d);
+      else if (routine == 9) {
+        memcpy(ctx.m.b, before.local.b, 0x80);  // the header area (palette) as it was before the record
+        vlm2::Oscillators(ctx);
+      } else have = false;
+      const int id = routine * 100 + (routine == 1 || routine == 2 || routine == 7 ? variant : 0);
       if (!have || (only >= 0 && routine != only)) continue;
-      if (routine == 7) {  // no pixels: the bank it wrote (in words) against the dump's
+      if (routine == 9) {  // no pixels: the header area / palette (in words) against the dump's local memory
+        long changed = 0, wrong = 0;
+        for (uint32_t i = 0; i < 0x80; i += 4) {
+          if (memcmp(&before.local.b[i], &after.local.b[i], 4)) ++changed;
+          if (memcmp(&ctx.m.b[i], &after.local.b[i], 4)) {
+            if (first_bad) {
+              first_bad = false;
+              printf("frame %u record %u (%d): first local difference at $%08X: want %08X, got %08X\n", f, k - 1, id,
+                     0x20100000u + i, after.local.U32(0x20100000u + i), ctx.m.U32(0x20100000u + i));
+            }
+            ++wrong;
+          }
+        }
+        Score& sc = score[id];
+        sc.exact += wrong ? 0 : 1;
+        sc.changed += changed;
+        sc.wrong += wrong;
+        ++sc.n;
+        continue;
+      }
+      if (routine == 7 || (routine == 2 && variant == 3)) {  // no pixels: the bank it wrote (in words) against the dump's
         if (after.bank.size() != live.size() || before.bank.size() != live.size()) continue;
         long changed = 0, wrong = 0;
         for (size_t i = 0; i + 4 <= live.size(); i += 4) {
@@ -228,7 +335,7 @@ static void List(const vlm2::Bank& b) {
 }
 
 int main(int argc, char** argv) {
-  std::string firmware, pairs, records, v;
+  std::string firmware, pairs, records, chain, out, v;
   bool list = false;
   int routine = -1;
   for (int i = 1; i < argc; ++i) {
@@ -237,9 +344,12 @@ int main(int argc, char** argv) {
     else if (Arg(argv[i], "--routine", v)) routine = atoi(v.c_str());
     else if (Arg(argv[i], "--list", v)) list = true;
     else if (Arg(argv[i], "--pairs", v)) pairs = v;
+    else if (Arg(argv[i], "--chain", v)) chain = v;
+    else if (Arg(argv[i], "--out", v)) out = v;
     else { fprintf(stderr, "vlm2test: unknown option %s\n", argv[i]); return 2; }
   }
   if (!pairs.empty()) return Pairs(fs::u8path(pairs));
+  if (!chain.empty()) return Chain(fs::u8path(chain), out.empty() ? fs::path() : fs::u8path(out));
   if (!records.empty() && firmware.empty()) return Records(fs::u8path(records), routine, nullptr);
   if (firmware.empty()) { fprintf(stderr, "usage: vlm2test --firmware=<file> --list\n"); return 2; }
   vlm2::Firmware fw;

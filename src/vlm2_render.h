@@ -48,4 +48,12 @@ void Object(Ctx& ctx, const Frame& dst);
 // audio, mirrored by record word 2's low byte) into the bank at header +0x28, for the object (6) to draw.
 void Rays(Ctx& ctx);
 
+// Record type 0031.0009, routine 9: the colour oscillators - no pixels; palette entries (or, in mode 1, one scalar)
+// at $20100048 + 4 * (word 14 >> 16) from four cosines each (words 0, 1 = phases, 2 = levels), RGB -> YCrCb.
+void Oscillators(Ctx& ctx);
+
+// Record type 0011, routine 2: the shaded areas (tag bits 8-15 = variant). Variant 3: paints into a bank texture
+// (fades it, then four audio-sized marks) for the layer (1.2) to map - no pixels of its own.
+void Shade(Ctx& ctx, const Frame& dst);
+
 }  // namespace vlm2

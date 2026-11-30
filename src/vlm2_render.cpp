@@ -1061,6 +1061,105 @@ void RaysTree(Ctx& ctx, Stream& st) {
 
 }  // namespace
 
+void Oscillators(Ctx& ctx) {
+  Local& m = ctx.m;
+  const uint32_t w14 = m.U32(kRec + 0x38);
+  int n = int(w14 & 0xF);
+  const uint32_t mode = w14 >> 8 & 0xF;
+  uint32_t dst = 0x20100048u + ((w14 >> 16) << 2);
+  uint32_t src = kRec;
+  auto hi = [](uint32_t r) { return int32_t(int16_t(r >> 16)); };
+  do {
+    const uint32_t p0 = m.U32(src), p1 = m.U32(src + 4), w2 = m.U32(src + 8);
+    src += 12;
+    const int32_t bias = (mode & 1) ? 0 : 0x20000000;
+    auto osc = [&](uint32_t ph) {
+      int32_t c, s;
+      SinCos(ph & 0xFFFF, &c, &s);
+      return (c >> 1) + bias;
+    };
+    int32_t v[4] = {osc(p0 >> 16), osc(p0), osc(p1 >> 16), osc(p1)};
+    if (mode & 1) {  // one scalar: the sum of the four
+      for (int32_t& x : v) x >>= 13;
+      m.Set(dst, uint32_t(v[0] + v[1] + v[2] + v[3]));
+    } else {
+      // four channels (R, G, B and a fourth): base * 16 + osc * amp * 16, nibbles of word 2 (amp above base)
+      uint32_t ch[4];
+      for (int k = 0; k < 4; ++k) {
+        const int sh = 24 - 8 * k;
+        const int32_t base = int32_t(w2 >> sh & 15) << 4, amp = int32_t(w2 >> (sh + 4) & 15) << 4;
+        ch[k] = uint32_t(base + Mul(v[k], amp, 30));
+      }
+      ch[3] >>= 2;
+      const uint32_t word = ch[0] << 24 | (ch[1] << 16 | ch[2] << 8) | ch[3];
+      m.Set(dst, word);
+      // ... then to YCrCb in place: the 3 x 4 matrix at $201007C0 (dotp), scaled by $201007F0, + (1/16, 1/2, 1/2);
+      // no chroma offset in this pixel mode
+      const int32_t a[4] = {int32_t(word >> 24) << 6, int32_t(word >> 16 & 0xFF) << 6, int32_t(word >> 8 & 0xFF) << 6,
+                            hi((word & 0xFF) << 24)};
+      auto dot = [&](uint32_t row) {
+        uint32_t s = 0;
+        for (int k = 0; k < 4; ++k) s += uint32_t(hi(m.U32(row + 4 * uint32_t(k))) * a[k]);
+        return s << 2;
+      };
+      const uint32_t r[3] = {dot(0x201007C0), dot(0x201007D0), dot(0x201007E0)};
+      const int32_t add[3] = {0x0400, 0x2000, 0x2000};
+      uint32_t out = word & 0xFF;
+      for (int k = 0; k < 3; ++k) {
+        const uint32_t sc = uint32_t(hi(m.U32(0x201007F0 + 4 * uint32_t(k))) * hi(r[k])) << 2;
+        const int16_t h = int16_t(add[k] + hi(sc));
+        const uint32_t byte = h < 0 ? 0 : h >= 0x4000 ? 0xFF : uint32_t(h >> 6);
+        out |= byte << (24 - 8 * k);
+      }
+      m.Set(dst, out);
+    }
+    dst += 4;
+  } while (--n > 0);
+}
+
+void Shade(Ctx& ctx, const Frame& dst) {
+  (void)dst;
+  Local& m = ctx.m;
+  const int variant = int(m.U32(kRec + 0x3C) >> 8 & 0xFF);
+  if (variant != 3 || !ctx.bank) return;
+  // Variant 3 ($20300568): the record's 16 x 16 texture (bank offset word 0) fades toward word 1's colour by word 2,
+  // then four audio-sized "plus" marks are painted into it (words 4, 6, 8, 10: x in the top byte, y in bits 8-11;
+  // words 5, 7, 9, 11 their colours; strength = two of the audio levels at $20100CB0, half at the four neighbours).
+  // The texture goes back into the bank, where the layer (1.2) maps it.
+  const uint32_t toff = m.U32(kRec);
+  if (size_t(toff) + 0x400 > ctx.bank_size) return;
+  uint8_t* tex = ctx.bank + toff;
+  auto get = [&](int i) {
+    const uint8_t* p = tex + 4 * i;
+    return uint32_t(p[0]) << 24 | uint32_t(p[1]) << 16 | uint32_t(p[2]) << 8 | p[3];
+  };
+  auto put = [&](int i, uint32_t w) {
+    uint8_t* p = tex + 4 * i;
+    p[0] = uint8_t(w >> 24); p[1] = uint8_t(w >> 16); p[2] = uint8_t(w >> 8); p[3] = uint8_t(w);
+  };
+  auto blend = [&](int i, uint32_t colour, int32_t alpha) {
+    const Px4 t = LoadZ(get(i)), c = LoadZ(colour);
+    Px4 o;
+    for (int k = 0; k < 4; ++k) o.c[k] = int16_t(t.c[k] + MulHi(alpha >> 16, int16_t(c.c[k] - t.c[k])));
+    put(i, StoreZ(o));
+  };
+  const uint32_t fade = m.U32(kRec + 4);
+  const int32_t amount = int32_t(m.U32(kRec + 8));
+  for (int i = 0; i < 256; ++i) blend(i, fade, amount);
+  for (int k = 0; k < 4; ++k) {
+    const uint32_t pos = m.U32(kRec + 0x10 + 8 * uint32_t(k)), colour = m.U32(kRec + 0x14 + 8 * uint32_t(k));
+    int32_t a = int32_t((m.U32(0x20100CB0 + 8 * uint32_t(k)) + m.U32(0x20100CB4 + 8 * uint32_t(k))) << 15);
+    const int x = int(pos >> 24), y = int(pos >> 8 & 0xF);
+    auto at = [&](int xx, int yy, int32_t al) { blend((yy & 15) * 16 + (xx & 15), colour, al); };
+    at(x, y, a);
+    a = int32_t(uint32_t(a) >> 1);
+    at(x, y - 1, a);
+    at(x, y + 1, a);
+    at(x - 1, y, a);
+    at(x + 1, y, a);
+  }
+}
+
 void Rays(Ctx& ctx) {
   Local& m = ctx.m;
   m.Set(0x20100190, m.U32(0x20100190) & ~4u);
