@@ -225,6 +225,9 @@ static void M3Exit(int, uint32_t) {
 // ($80630220, 0xB0) + VLM bss ($80665560, 0x1A0) at entry and as VLMBeat left them (taken at the next hook - the
 // controller's entry or VLMBeat's next call - since its exit has no block start of its own).
 static FILE* g_vb = nullptr;
+static FILE* g_vb_win = nullptr;  // window.bin: per VLMBeat call, the runner's histW lp1 lp2 bassPlay, window 0x400
+static uint32_t g_vb_written = 0;
+static uint32_t g_hist_w = 0, g_lp1 = 0, g_lp2 = 0, g_bass_play = 0;  // the runner's feed state (its symbols)
 static bool g_vb_open = false;
 static uint32_t g_vb_hdr[21];
 static std::vector<uint8_t> g_vb_in;
@@ -254,6 +257,15 @@ static void VbEntry(int, uint32_t) {
   g_vb_hdr[1] = r[0]; g_vb_hdr[2] = r[1]; g_vb_hdr[3] = r[2];
   VbState(g_vb_in);
   g_vb_open = true;
+  if (g_vb_win) {  // the window the runner just filled for this field (env +0x18), and the frames written so far
+    const uint32_t win = Rd(Rd(kEnvPtr) + 0x18);
+    const uint8_t* q = Ptr(win, 0x400);
+    std::vector<uint8_t> z(0x400, 0);
+    const uint32_t st[4] = {g_hist_w ? Rd(g_hist_w) : g_vb_written, g_lp1 ? Rd(g_lp1) : 0, g_lp2 ? Rd(g_lp2) : 0,
+                            g_bass_play ? Rd(g_bass_play) : 0};
+    fwrite(st, 4, 4, g_vb_win);
+    fwrite(q ? q : z.data(), 1, 0x400, g_vb_win);
+  }
 }
 static void VbClock(int, uint32_t) {
   if (!g_vb_open) return;
@@ -380,6 +392,7 @@ struct Rec {
       ++written;
     }
     Wr(kMailbox + 0x0C, written);
+    g_vb_written = written;
   }
 
   // A finished frame since the last field? Reads it into `last`.
@@ -645,6 +658,10 @@ int wmain(int argc, wchar_t** wargv) {
     printf("music: %s, %.1f s\n", U8(o.music.filename()).c_str(), r.pcm.size() / 2.0 / kRate);
   }
   r.auto_hold_addr = CofSymbol(o.cof.parent_path() / "vlm2app.cof", "_autoHold");
+  g_hist_w = CofSymbol(o.cof.parent_path() / "vlm2app.cof", "_histW");
+  g_lp1 = CofSymbol(o.cof.parent_path() / "vlm2app.cof", "_lp1");
+  g_lp2 = CofSymbol(o.cof.parent_path() / "vlm2app.cof", "_lp2");
+  g_bass_play = CofSymbol(o.cof.parent_path() / "vlm2app.cof", "_bassPlay");
 
   g_sysdir = U8(o.core.parent_path());
   HMODULE dll = LoadLibraryW(o.core.c_str());
@@ -732,6 +749,7 @@ int wmain(int argc, wchar_t** wargv) {
       }
       if (o.vbeat) {
         g_vb = _wfopen((o.out / "vbeat.bin").c_str(), L"wb");
+        g_vb_win = _wfopen((o.out / "window.bin").c_str(), L"wb");
         hook(3, 0x805D84DC, VbEntry);
         hook(3, 0x805D94D8, VbAtTick);
         for (uint32_t a : {0x805D85E0u, 0x805D862Cu, 0x805D8644u, 0x805D8684u, 0x805D881Au, 0x805D88A4u, 0x805D8478u,
@@ -756,6 +774,7 @@ int wmain(int argc, wchar_t** wargv) {
   printf("saved %d frames to %s (%d VLM-2 frames in %d fields)\n", saved, U8(o.out).c_str(), r.frames, r.field);
   if (r.csv) fclose(r.csv);
   if (g_vb) fclose(g_vb);
+  if (g_vb_win) fclose(g_vb_win);
   fflush(stdout);
   fflush(stderr);
   TerminateProcess(GetCurrentProcess(), 0);  // the core's worker threads

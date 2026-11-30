@@ -68,14 +68,15 @@ target_include_directories(vlm2rec PRIVATE third_party/miniaudio)
 
 # The native VLM-2 (in progress): the user's N501 firmware -> the effect bank, its programs, its renderer.
 # miniz (vendored with Virtual Jaguar's libchdr) with its zip reader for nuon.zip.
-add_library(vlm2core STATIC src/vlm2_firmware.cpp src/vlm2_bank.cpp src/vlm2_state.cpp src/vlm2_render.cpp src/vlm2_control.cpp
+add_library(vlm2core STATIC src/vlm2_firmware.cpp src/vlm2_bank.cpp src/vlm2_state.cpp src/vlm2_render.cpp src/vlm2_control.cpp src/vlm2_feed.cpp
             third_party/virtualjaguar/deps/libchdr/deps/miniz-3.1.1/miniz.c)
 target_include_directories(vlm2core PUBLIC src third_party/virtualjaguar/deps/libchdr/deps/miniz-3.1.1)
 target_compile_definitions(vlm2core PRIVATE MINIZ_NO_TIME)
 if(CMAKE_C_COMPILER_ID MATCHES "Clang")
   set_source_files_properties(third_party/virtualjaguar/deps/libchdr/deps/miniz-3.1.1/miniz.c PROPERTIES COMPILE_OPTIONS -w)
 endif()
-add_executable(vlm2test tools/vlm2test.cpp)
+add_executable(vlm2test tools/vlm2test.cpp src/miniaudio_impl.cpp)
+target_include_directories(vlm2test PRIVATE third_party/miniaudio)
 target_link_libraries(vlm2test PRIVATE vlm2core)
 
 add_custom_target(synth8_cores ALL

@@ -346,6 +346,13 @@ Edit / Write tools: Python edit scripts in shell heredocs have turned "\n" in C+
   nuance_add_pc_hook (up to 32 hooks). vlm2test --mpe3=<dir> --firmware= and --vbeat=<file> score each call on its
   own and chained (our state carried). Private\VLM2\tools\m3.py prints a dump's in -> out. logs\m3sweep.sh: every
   effect 1.5 s with stick + posts.
+- The field feed (src/vlm2_feed.*, ported from MoparStephen's runner shim, MIT; its FFT is his port of VLM_PC's
+  ianfft.c): Feed::Push the music, Feed::Step(rate / 60) per field = the 2 x 128 window (Jaguar-style FFT
+  magnitudes of every 7th frame + mono waveform << 10) and VlmBeat's levels (bass band >> 6 twice, sum |L|+|R| >>
+  16, each >= 4). vlm2rec --vbeat also writes window.bin (per call: the runner's _histW, _lp1, _lp2, _bassPlay -
+  addresses from vlm2app.cof's symbols - and the window); vlm2test --feed=<dir> --music=<file>: 1168 of 1168
+  fields exact (the runner's play position, not the recorder's mailbox count: the runner sometimes runs a field
+  late).
 
 ## The 8-bit light synths (psychedelia.exe / colourspace.exe)
 - src/synth8_main.cpp: one program, the title from its file name (one object library synth8, two targets with

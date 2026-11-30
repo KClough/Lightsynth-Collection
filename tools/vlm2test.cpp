@@ -10,6 +10,7 @@
 //   vlm2test --chain=<dir> [--out=<dir>]: whole frames by our renderer alone, against the N501's (see Chain)
 //   vlm2test --mpe3=<dir> --firmware=: the controller against vlm2rec --mpe3 dumps (see Mpe3)
 //   vlm2test --vbeat=<vbeat.bin>: VLMBeat against vlm2rec --vbeat (see Vbeat)
+//   vlm2test --feed=<vbeat dir> --music=<file>: the field feed against the runner's (see FeedTest)
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <algorithm>
@@ -21,6 +22,8 @@
 
 #include "vlm2_bank.h"
 #include "vlm2_control.h"
+#include "vlm2_feed.h"
+#include "miniaudio.h"
 #include "vlm2_firmware.h"
 #include "vlm2_render.h"
 #include "vlm2_state.h"
@@ -583,6 +586,95 @@ static int Vbeat(const fs::path& file) {
   return n && exact == n && chain_exact == n ? 0 : 1;
 }
 
+// --feed=<vlm2rec --vbeat dir> --music=<the file it played>: our field feed (src/vlm2_feed) against the runner's:
+// each VLMBeat call's levels (vbeat.bin) and the window the runner had just filled (window.bin: its histW, lp1, lp2,
+// bassPlay after the field, then the window, 0x400 bytes). History index h = mailbox frame start + h; start (the
+// mailbox count the runner saw when it began, a multiple of 800) is searched. The first call seeds the bass filter.
+static bool LoadMusic48k(const fs::path& p, std::vector<int16_t>& pcm) {
+  ma_decoder_config cfg = ma_decoder_config_init(ma_format_s16, 2, 48000);
+  ma_decoder dec;
+  if (ma_decoder_init_file_w(p.c_str(), &cfg, &dec) != MA_SUCCESS) return false;
+  int16_t buf[4096 * 2];
+  for (;;) {
+    ma_uint64 got = 0;
+    ma_decoder_read_pcm_frames(&dec, buf, 4096, &got);
+    if (!got) break;
+    pcm.insert(pcm.end(), buf, buf + got * 2);
+  }
+  ma_decoder_uninit(&dec);
+  return !pcm.empty();
+}
+static int FeedTest(const fs::path& dir, const fs::path& music) {
+  std::vector<int16_t> pcm;
+  if (!LoadMusic48k(music, pcm)) { fprintf(stderr, "vlm2test: can't decode %s\n", music.u8string().c_str()); return 1; }
+  const size_t frames = pcm.size() / 2;
+  struct Call {
+    uint32_t st[4];  // histW lp1 lp2 bassPlay
+    int32_t win[256];
+    int32_t la, lb, lt;
+  };
+  std::vector<Call> calls;
+  {
+    FILE* fv = _wfopen((dir / "vbeat.bin").c_str(), L"rb");
+    FILE* fw = _wfopen((dir / "window.bin").c_str(), L"rb");
+    if (!fv || !fw) { fprintf(stderr, "vlm2test: no vbeat.bin / window.bin in %s\n", dir.u8string().c_str()); return 1; }
+    std::vector<uint8_t> skip(2 * (0xB0 + 0x1A0)), w(0x400);
+    uint32_t h[21];
+    for (;;) {
+      Call c;
+      if (fread(h, 4, 21, fv) != 21 || fread(skip.data(), 1, skip.size(), fv) != skip.size()) break;
+      if (fread(c.st, 4, 4, fw) != 4 || fread(w.data(), 1, w.size(), fw) != w.size()) break;
+      for (int i = 0; i < 256; ++i) c.win[i] = int32_t(vlm2::Be32(&w[i * 4]));
+      c.la = int32_t(h[1]); c.lb = int32_t(h[2]); c.lt = int32_t(h[3]);
+      calls.push_back(c);
+    }
+    fclose(fv);
+    fclose(fw);
+  }
+  if (calls.size() < 2) { fprintf(stderr, "vlm2test: too few calls recorded\n"); return 1; }
+  auto frame = [&](uint32_t start, uint32_t h, int ch) { return pcm[((start + h) % frames) * 2 + ch]; };
+  // From history start `start`: calls 1..n-1 (call 0 seeds the filter); counts the calls that match.
+  auto run = [&](uint32_t start, size_t n, bool print) {
+    vlm2::Feed feed;
+    std::vector<int16_t> chunk;
+    uint32_t pushed = 0;
+    auto push_to = [&](uint32_t h) {
+      chunk.clear();
+      for (; pushed < h; ++pushed) { chunk.push_back(frame(start, pushed, 0)); chunk.push_back(frame(start, pushed, 1)); }
+      feed.Push(chunk.data(), chunk.size() / 2);
+    };
+    push_to(calls[0].st[0]);
+    feed.SetBass(int32_t(calls[0].st[1]), int32_t(calls[0].st[2]), int32_t(calls[0].st[3]));
+    int good = 0, shown = 0;
+    for (size_t i = 1; i < n && i < calls.size(); ++i) {
+      const Call& c = calls[i];
+      if (c.st[0] < pushed) return -1;
+      push_to(c.st[0]);
+      vlm2::Feed::Field out;
+      feed.Step(800, out);
+      int wbad = 0;
+      for (int k = 0; k < 256; ++k) wbad += out.window[k] != c.win[k];
+      const bool ok = !wbad && out.level_a == c.la && out.level_b == c.lb && out.total == c.lt;
+      good += ok;
+      if (!ok && print && shown++ < 8)
+        printf("  call %zu: window %d words differ (bin 5 ours %d PE %d, wave 0 ours %d PE %d), levels ours %d %d %d "
+               "PE %d %d %d\n", i, wbad, out.window[5], c.win[5], out.window[128], c.win[128], out.level_a,
+               out.level_b, out.total, c.la, c.lb, c.lt);
+    }
+    return good;
+  };
+  uint32_t best = 0;
+  int best_good = -1;
+  for (uint32_t s = 0; s <= 16 * 800; s += 800) {
+    const int g = run(s, 9, false);
+    if (g > best_good) { best_good = g; best = s; }
+  }
+  printf("history starts at mailbox frame %u (%d of calls 1-8 match)\n", best, best_good);
+  const int good = run(best, calls.size(), true);
+  printf("feed: %d of %zu fields exact (window + levels)\n", good, calls.size() - 1);
+  return good == int(calls.size() - 1) ? 0 : 1;
+}
+
 static bool Arg(const char* a, const char* name, std::string& v) {
   const size_t n = strlen(name);
   if (strncmp(a, name, n) != 0) return false;
@@ -611,7 +703,7 @@ static void List(const vlm2::Bank& b) {
 }
 
 int main(int argc, char** argv) {
-  std::string firmware, pairs, records, chain, out, mpe3, vbeat, v;
+  std::string firmware, pairs, records, chain, out, mpe3, vbeat, feed, music, v;
   bool list = false;
   int routine = -1;
   for (int i = 1; i < argc; ++i) {
@@ -624,10 +716,13 @@ int main(int argc, char** argv) {
     else if (Arg(argv[i], "--out", v)) out = v;
     else if (Arg(argv[i], "--mpe3", v)) mpe3 = v;
     else if (Arg(argv[i], "--vbeat", v)) vbeat = v;
+    else if (Arg(argv[i], "--feed", v)) feed = v;
+    else if (Arg(argv[i], "--music", v)) music = v;
     else { fprintf(stderr, "vlm2test: unknown option %s\n", argv[i]); return 2; }
   }
   if (!pairs.empty()) return Pairs(fs::u8path(pairs));
   if (!vbeat.empty()) return Vbeat(fs::u8path(vbeat));
+  if (!feed.empty()) return FeedTest(fs::u8path(feed), fs::u8path(music));
   if (!chain.empty()) return Chain(fs::u8path(chain), out.empty() ? fs::path() : fs::u8path(out));
   if (!records.empty() && firmware.empty()) return Records(fs::u8path(records), routine, nullptr);
   if (firmware.empty()) { fprintf(stderr, "usage: vlm2test --firmware=<file> --list\n"); return 2; }
