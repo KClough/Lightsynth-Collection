@@ -325,8 +325,10 @@ Edit / Write tools: Python edit scripts in shell heredocs have turned "\n" in C+
   10 bands) and a row pipeline that shades each row with the next row's distance (as 10). 4.0 = rings (scaled by
   1 / (0x4000000 - ring * word 10), colour along words 2 / 3 through a 2-pixel uv strip, bit 16 of word 13
   mirrors); 4.1 = 64 audio-sized discs on a spiral, four mirror images by word 11's bits. The first colour is
-  stored in the pixel mode the previous routine left (2.2 leaves no chroma offset). 151 of 152 effects use only
-  exact routines; left: 2.2 (effect 112).
+  stored in the pixel mode the previous routine left (2.2 leaves no chroma offset). Shade 2.2 (effect 112): 8
+  palette entries (record words 4-11: RGB nibbles through the matrix at $20100E00), then dispatch $20100DF0 entry 2:
+  8 nested square rings into a new 16 x 16 bank texture (word 1) from the source texture (word 0), each from black
+  by an audio level (entries 0 / 1 unused, not modelled). All 152 effects now use only exact routines.
 
 ## The 8-bit light synths (psychedelia.exe / colourspace.exe)
 - src/synth8_main.cpp: one program, the title from its file name (one object library synth8, two targets with

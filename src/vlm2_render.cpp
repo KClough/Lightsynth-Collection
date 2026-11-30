@@ -1656,11 +1656,80 @@ void Figure(Ctx& ctx) {
   st.End();
 }
 
+namespace {
+
+// Variant 2 ($20300630): 8 palette entries from words 4-11 (top 12 bits = R G B nibbles; 0 = none) through the matrix
+// at $20100E00 into $20100E40 (pixel mode without chroma offset once any is set), then the record's dispatch entry
+// ($20100DF0 + 4 * the tag's variant) paints the texture. Entry 2 ($2030077E, the only one used: effect 112): 8
+// nested square rings into a new texture, ring i = palette entry i (or, for an empty entry, the source texel) from
+// black by audio level i ($20100CD0); source = bank texture word 0, result DMA'd to bank texture word 1.
+void ShadeRings(Ctx& ctx) {
+  Local& m = ctx.m;
+  bool lin = true;  // linpixctl $10400020 at the start
+  auto hi = [](uint32_t r) { return int32_t(int16_t(r >> 16)); };
+  for (uint32_t j = 0; j < 8; ++j) {
+    const uint32_t w = m.U32(kRec + 0x10 + 4 * j), at = 0x20100E40 + 4 * j;
+    const uint32_t n = w >> 20;
+    if (!n) { m.Set(at, 0); continue; }
+    lin = false;  // linpixctl $00400000
+    const int32_t a[3] = {int32_t(n >> 8 & 15) << 10, int32_t(n >> 4 & 15) << 10, int32_t(n & 15) << 10};
+    const int32_t add[3] = {0x0400, 0x2000, 0x2000};
+    uint32_t out = m.U32(at) & 0xFF;
+    for (int k = 0; k < 3; ++k) {
+      uint32_t s = 0;
+      for (int i = 0; i < 3; ++i) s += uint32_t(hi(m.U32(0x20100E00 + 16 * uint32_t(k) + 4 * uint32_t(i))) * a[i]);
+      s <<= 2;
+      const uint32_t sc = uint32_t(hi(m.U32(0x20100E30 + 4 * uint32_t(k))) * hi(s)) << 2;
+      const int16_t h = int16_t(add[k] + hi(sc));
+      out |= uint32_t(h < 0 ? 0 : h >= 0x4000 ? 0xFF : h >> 6) << (24 - 8 * k);
+    }
+    m.Set(at, out);
+  }
+  ctx.chnorm = lin;
+  const int entry = int(m.U32(kRec + 0x3C) >> 8 & 0xFF);
+  if (entry != 2 || !ctx.bank) return;  // entries 0 and 1 ($746, $7B6): not used by any effect, not modelled
+  const uint32_t src = m.U32(kRec), dst = m.U32(kRec + 4);
+  if (size_t(src) + 0x400 > ctx.bank_size || size_t(dst) + 0x400 > ctx.bank_size) return;
+  auto bank = [&](uint32_t off) {
+    const uint8_t* p = ctx.bank + off;
+    return uint32_t(p[0]) << 24 | uint32_t(p[1]) << 16 | uint32_t(p[2]) << 8 | p[3];
+  };
+  for (uint32_t i = 0; i < 0x400; i += 4) m.Set(0x201003B0 + i, bank(src + i));
+  const Px4 black = LoadZc(m.U32(0x20100D40), lin);
+  for (uint32_t r = 0; r < 8; ++r) {
+    const uint32_t entry_w = m.U32(0x20100E40 + 4 * r);
+    const int32_t level = hi(m.U32(0x20100CD0 + 4 * r) << 16);
+    const uint32_t len = 16 - 2 * r;
+    auto texel = [&](uint32_t x, uint32_t y) {
+      const uint32_t off = (y * 16 + x) * 4;
+      const Px4 c = LoadZc(entry_w ? entry_w : m.U32(0x201003B0 + off), lin);
+      Px4 o;
+      for (int k = 0; k < 4; ++k) o.c[k] = int16_t(black.c[k] + MulHi(level, int16_t(c.c[k] - black.c[k])));
+      const uint32_t old = m.U32(0x201007B0 + off);
+      m.Set(0x201007B0 + off, (StoreZc(o, lin) & ~0xFFu) | (old & 0xFF));
+    };
+    for (uint32_t i = 0; i < len; ++i) {
+      texel(r, r + i);
+      texel(15 - r, r + i);
+      texel(r + i, r);
+      texel(r + i, 15 - r);
+    }
+  }
+  for (uint32_t i = 0; i < 0x400; i += 4) {
+    const uint32_t w = m.U32(0x201007B0 + i);
+    uint8_t* p = ctx.bank + dst + i;
+    p[0] = uint8_t(w >> 24); p[1] = uint8_t(w >> 16); p[2] = uint8_t(w >> 8); p[3] = uint8_t(w);
+  }
+}
+
+}  // namespace
+
 void Shade(Ctx& ctx, const Frame& dst) {
   (void)dst;
   Local& m = ctx.m;
-  ctx.chnorm = true;
   const int variant = int(m.U32(kRec + 0x3C) >> 8 & 0xFF);
+  if (variant == 2) { ShadeRings(ctx); return; }
+  ctx.chnorm = true;
   if (variant != 3 || !ctx.bank) return;
   // Variant 3 ($20300568): the record's 16 x 16 texture (bank offset word 0) fades toward word 1's colour by word 2,
   // then four audio-sized "plus" marks are painted into it (words 4, 6, 8, 10: x in the top byte, y in bits 8-11;

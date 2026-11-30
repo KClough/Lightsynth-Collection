@@ -120,7 +120,7 @@ static bool Run(vlm2::Ctx& ctx, int routine, int variant, const vlm2::Frame& s, 
   else if (routine == 7) vlm2::Rays(ctx);
   else if (routine == 8) vlm2::Figure(ctx);
   else if (routine == 10) vlm2::FigureDots(ctx, d);
-  else if (routine == 2 && variant == 3) vlm2::Shade(ctx, d);
+  else if (routine == 2 && (variant == 2 || variant == 3)) vlm2::Shade(ctx, d);
   else if (routine == 9) vlm2::Oscillators(ctx);
   else if (routine == 3) vlm2::Warp(ctx, s, d);
   else if (routine == 4) vlm2::Discs(ctx, d);
@@ -290,7 +290,7 @@ static int Records(const fs::path& dir, int only, const vlm2::Bank* bank) {
         ++sc.n;
         continue;
       }
-      if (routine == 7 || routine == 8 || (routine == 2 && variant == 3)) {  // no pixels: the bank it wrote (in words) against the dump's
+      if (routine == 7 || routine == 8 || routine == 2) {  // no pixels: the bank it wrote (in words) against the dump's
         if (after.bank.size() != live.size() || before.bank.size() != live.size()) continue;
         long changed = 0, wrong = 0;
         for (size_t i = 0; i + 4 <= live.size(); i += 4) {
