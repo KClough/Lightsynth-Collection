@@ -294,7 +294,9 @@ Edit / Write tools: Python edit scripts in shell heredocs have turned "\n" in C+
 - src/vlm2_render.* (our code, from what the overlays compute - never anything made from the firmware's code):
   Ctx = Local (the DTRAM model, big-endian) + the bank. Bit-exact so far: Feedback (5) on all 127 feedback effects,
   Layer variant 2 (1.2) on all 20, Object (6) on all 113 (soft round-ended lines along the shape stream: bands,
-  rows, 32-pixel runs; the colour runs from word 2 to word 3 along each line). Feedback = the block / tile scheme as the N501 (N x N blocks, N <= 32 from a
+  rows, 32-pixel runs; the colour runs from word 2 to word 3 along each line), Rays (7, all four variants) on all 83
+  (no pixels: the shape stream it writes into the bank for 6 - vlm2test compares the bank words; variants 1 burst,
+  2 zigzag star rings, 4 branching trees with an LFSR, 5 / ring = the audio spectrum ring). Feedback = the block / tile scheme as the N501 (N x N blocks, N <= 32 from a
   14-pixel footprint; 16 x 16 source tiles, edge colour outside the 180 x 120 buffer), the view's centre 0x7FEF /
   0x10000 of the record's while the map's is (90, 60), strips advanced by N * step in 8.24, and the last column and
   row left alone (175 x 119). Layer 1.2 = a 16 x 16 bank texture (record word 9), quadratic u / v steps, keyed by

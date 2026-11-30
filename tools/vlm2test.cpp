@@ -123,17 +123,40 @@ static int Records(const fs::path& dir, int only, const vlm2::Bank* bank) {
       std::vector<uint8_t> out = before.px, src = last.px;
       vlm2::Ctx ctx;
       ctx.m = after.local;
-      std::vector<uint8_t> live = before.bank;  // the routines may write it (2.3's textures)
+      std::vector<uint8_t> live = before.bank;  // the routines may write it (7's shape stream, 2.3's textures)
+      if (live.empty() && bank) live = bank->bytes;
       if (!live.empty()) { ctx.bank = live.data(); ctx.bank_size = live.size(); }
-      else if (bank) { ctx.bank = bank->bytes.data(); ctx.bank_size = bank->bytes.size(); }
       const vlm2::Frame s{src.data(), 360}, d{out.data(), 360};
       bool have = true;
       if (routine == 5) vlm2::Feedback(ctx, s, d);
       else if (routine == 1 && variant == 2) vlm2::Layer(ctx, d);
       else if (routine == 6) vlm2::Object(ctx, d);
+      else if (routine == 7) vlm2::Rays(ctx);
       else have = false;
-      const int id = routine * 100 + (routine == 1 ? variant : 0);
+      const int id = routine * 100 + (routine == 1 || routine == 7 ? variant : 0);
       if (!have || (only >= 0 && routine != only)) continue;
+      if (routine == 7) {  // no pixels: the bank it wrote (in words) against the dump's
+        if (after.bank.size() != live.size() || before.bank.size() != live.size()) continue;
+        long changed = 0, wrong = 0;
+        for (size_t i = 0; i + 4 <= live.size(); i += 4) {
+          if (memcmp(&before.bank[i], &after.bank[i], 4)) ++changed;
+          if (memcmp(&live[i], &after.bank[i], 4)) {
+            if (first_bad) {
+              first_bad = false;
+              printf("frame %u record %u (%d): first bank difference at +%05zx: want %02x%02x%02x%02x, got %02x%02x%02x%02x\n",
+                     f, k - 1, id, i, after.bank[i], after.bank[i + 1], after.bank[i + 2], after.bank[i + 3], live[i],
+                     live[i + 1], live[i + 2], live[i + 3]);
+            }
+            ++wrong;
+          }
+        }
+        Score& sc = score[id];
+        sc.exact += wrong ? 0 : 1;
+        sc.changed += changed;
+        sc.wrong += wrong;
+        ++sc.n;
+        continue;
+      }
       if (const char* dump = getenv("VLM2_DUMP")) {  // "frame:k" -> logs\vlm2_dump.bin (our 360 x 120 result)
         unsigned df = 0, dk = 0;
         if (sscanf(dump, "%u:%u", &df, &dk) == 2 && df == f && dk == k)

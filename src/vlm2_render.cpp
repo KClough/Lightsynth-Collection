@@ -731,4 +731,349 @@ void Object(Ctx& ctx, const Frame& dst) {
   }
 }
 
+// ---- the rays (routine 7): a shape stream for the object to draw
+namespace {
+
+// The stream goes out through a 64-word buffer at $20100880, DMA'd into the bank at header +0x28 whenever it fills.
+// At the end the routine sends the part filled plus one word more (whatever the buffer held there) - kept, so the
+// bank matches the N501's word for word.
+struct Stream {
+  Ctx& ctx;
+  uint32_t dest;  // bank offset
+  int n = 0;
+  static constexpr uint32_t kBuf = 0x20100880;
+  explicit Stream(Ctx& c) : ctx(c), dest(c.m.U32(0x20100028)) {}
+  void Send(int words) {
+    for (int i = 0; i < words; ++i) {
+      const size_t p = size_t(dest) + 4 * size_t(i);
+      if (!ctx.bank || p + 4 > ctx.bank_size) break;
+      const uint32_t w = ctx.m.U32(kBuf + 4 * uint32_t(i));
+      ctx.bank[p] = uint8_t(w >> 24); ctx.bank[p + 1] = uint8_t(w >> 16);
+      ctx.bank[p + 2] = uint8_t(w >> 8); ctx.bank[p + 3] = uint8_t(w);
+    }
+  }
+  void Put(uint32_t w) {
+    ctx.m.Set(kBuf + 4 * uint32_t(n), w);
+    if (++n == 64) { Send(64); dest += 0x100; n = 0; }
+  }
+  void Point(int32_t x, int32_t y) { Put((uint32_t(x) >> 16) << 16 | (uint32_t(y) >> 16)); }
+  void Colours(uint32_t c2, uint32_t c1) { Put(0x80000004u); Put(c2); Put(c1); }
+  void PenUp() { Put(0x80000002u); }
+  void End() { Put(0x80000001u); if (n > 0) Send(n + 1); }
+  // A line (16.16 shape units) and its mirror images, by the flag bits (record word 2's low byte): bits 0-3 =
+  // (x, y), (x, -y), (-x, -y), (-x, y); bits 4-7 the same with x and y swapped. Each is followed by a pen up,
+  // drawn or not.
+  void Line(int32_t x0, int32_t y0, int32_t x1, int32_t y1, uint32_t flags) {
+    for (int pass = 0; pass < 2; ++pass) {
+      const uint32_t f = flags >> (4 * pass);
+      int32_t a = x0, b = y0, c = x1, d = y1;
+      // pass 2 starts from (y, -x): the first pass leaves x negated, then swaps
+      if (pass) { a = y0; b = -x0; c = y1; d = -x1; }
+      for (int k = 0; k < 4; ++k) {
+        if (f >> k & 1) { Point(a, b); Point(c, d); }
+        PenUp();
+        if (k == 0 || k == 2) { b = -b; d = -d; }
+        else if (k == 1) { a = -a; c = -c; }
+      }
+    }
+  }
+};
+
+// sin / cos as the routines' $203004E0 table (same code as $20300E4C in the feedback).
+void Sc(uint32_t a, int32_t* c, int32_t* s) { SinCos(a, c, s); }
+
+// "|((v << 4) & 0x1FE) - 0xFF|"-style triangle of a phase, used for the colour drift.
+int32_t Tri(int32_t v) { return std::abs((v & 0x1FE) - 0xFF); }
+
+// Variant 1 ($20300C3E): a burst of rays from a centre that moves on a Lissajous path (words 0, 1 = its phases,
+// 3 = its radius, 8, 9 = its offset); word 7 = the first ray's angle, + word 6 per ray; length from the audio
+// (word 4 + word 5 per ray, bouncing at the buffer's end); word 12 = rays, 13 / 14 = phase steps per ray.
+void RaysBurst(Ctx& ctx, Stream& st) {
+  Local& m = ctx.m;
+  auto W = [&](int i) { return int32_t(m.U32(kRec + 4 * uint32_t(i))); };
+  int32_t count = W(12);
+  const int32_t dph0 = W(13), dph1 = W(14);
+  int32_t len = W(4), dlen = W(5);
+  const int32_t dang = W(6);
+  int32_t ph0 = W(0), ph1 = W(1), ang = W(7);
+  const int32_t radius = W(3);
+  uint32_t audio = 0x201009D0;
+  int32_t step = 4;
+  do {
+    int32_t lo = int32_t((m.U32(audio) << 5) >> 27);
+    // colour: Y and Cb drift with the audio block's levels, Cr with the centre's phase; clamped by words 10, 11
+    int32_t r1 = Tri((int32_t(m.U32(0x20100AF8)) + int32_t(m.U32(0x20100B08))) * 16 + int32_t(m.U32(0x20100B0C)));
+    r1 = (r1 - 0x7F) >> 2;
+    int32_t cb = 0xC0 - (int32_t(m.U32(0x20100B0C)) << 1) + r1;
+    r1 = Tri((int32_t(m.U32(0x20100B04)) + int32_t(m.U32(0x20100AF4))) * 16);
+    r1 = (r1 - 0x7F) >> 2;
+    const uint32_t w10 = m.U32(kRec + 0x28), w11 = m.U32(kRec + 0x2C);
+    int32_t y = 0xC0 + r1;
+    if (!(y < int32_t(w10 & 0xFF))) y = int32_t(w10 & 0xFF);
+    if (!(y > int32_t(w10 >> 8 & 0xFF))) y = int32_t(w10 >> 8 & 0xFF);
+    if (!(cb < int32_t(w10 >> 16 & 0xFF))) cb = int32_t(w10 >> 16 & 0xFF);
+    if (!(cb > int32_t(w10 >> 24))) cb = int32_t(w10 >> 24);
+    lo |= cb << 8;
+    int32_t cr = Tri(int32_t(uint32_t(ph0) >> 7));
+    if (!(cr < int32_t(w11 & 0xF7))) cr = int32_t(w11 & 0xF7);
+    if (!(cr > int32_t(w11 >> 8 & 0xFF))) cr = int32_t(w11 >> 8 & 0xFF);
+    const uint32_t yy = uint32_t(y) << 24;
+    const uint32_t c2 = (uint32_t(0xE0 - cr + 0x10) << 16 | uint32_t(lo)) | yy;
+    const uint32_t c1 = (uint32_t(cr + 0x10) << 16 | (uint32_t(lo) >> 8 << 8)) | yy;
+    st.Colours(c2, c1);
+    // the centre
+    int32_t c, s, c0, s0;
+    Sc(uint32_t(ph0), &c0, &s0);
+    Sc(uint32_t(ph1), &c, &s);
+    const int32_t ax = Mul(radius, c0, 30) + W(8), ay = Mul(radius, s, 30) + W(9);
+    // the ray
+    Sc(uint32_t(ang), &c, &s);
+    int32_t lvl = int32_t(m.U32(audio));
+    audio += uint32_t(step);
+    if (!(int32_t(audio - 0x20100AD0u) < 0)) { step = -step; dlen = -dlen; audio += uint32_t(step); }
+    lvl = std::abs(int32_t(uint32_t(lvl) << 5)) + 0x02000000;
+    lvl = Mul(len, lvl, 24);
+    len += dlen;
+    const int32_t bx = Mul(lvl, c, 34) + ax, by = Mul(lvl, -s, 34) + ay;
+    m.Set(0x201009A0, uint32_t(bx));
+    m.Set(0x201009A4, uint32_t(by));
+    st.Line(ax, ay, bx, by, m.U32(kRec + 8) & 0xFF);
+    ph0 += dph0;
+    ph1 += dph1;
+    ang += dang;
+  } while (--count > 0);
+}
+
+// The spectrum ring ($203009EA, when word 2 bit 16 + 2 is set; variants 2-5 draw it first): 48 segments stepping left
+// from x 0x150, heights from the audio words' magnitudes (msb), a quarter size, mirrored by word 2's second byte.
+void RaysRing(Ctx& ctx, Stream& st) {
+  Local& m = ctx.m;
+  const uint32_t w2 = m.U32(kRec + 8);
+  if (!(w2 >> 18 & 1)) return;
+  int32_t x = 0x01500000;
+  const int32_t base = 0x00E00000;
+  uint32_t a = 0x201009D0;
+  uint32_t col = 0xE0E87700u;
+  for (int k = 0; k < 0x30; ++k) {
+    const int32_t l1 = Msb(int32_t(m.U32(a))) * 2;
+    a += 4;
+    const int32_t l2 = Msb(int32_t(m.U32(a))) * 2;
+    st.Colours(uint32_t(l2) | col, uint32_t(l1) | col);
+    const int32_t x0 = x;
+    x -= 0x70000;
+    auto q = [](int32_t v) { return Mul(0x4000, v, 16); };
+    st.Line(q(x0), q(base - (l1 << 18)), q(x), q(base - (l2 << 18)), w2 >> 8 & 0xFF);
+    col = col - 0x40000 + 0x200;
+  }
+}
+
+// Variant 2 ($20300AEA): rings of zigzag stars, one per audio word pair (word 6 rings, word 4 points each, word 5 the
+// angle step): the points alternate between two radii from the audio (scaled by word 3 in x, word 9 in y), round a
+// centre (words 10, 11); colours words 12 / 13, swapped on every other line.
+void RaysStar(Ctx& ctx, Stream& st) {
+  Local& m = ctx.m;
+  auto W = [&](int i) { return int32_t(m.U32(kRec + 4 * uint32_t(i))); };
+  RaysRing(ctx, st);
+  int32_t ang = W(0), rings = W(6), off = W(7), cx = W(10), cy = W(11), c16 = W(12), c17 = W(13);
+  uint32_t p = 0x20100AF0;
+  const uint32_t flags = uint32_t(W(2)) & 0xFF;
+  do {
+    int32_t points = W(4);
+    const int32_t dang = W(5);
+    int32_t r10 = int32_t(m.U32(p));
+    p += 4;
+    const int32_t s16 = c16, s17 = c17;
+    int32_t r11 = int32_t(m.U32(p));
+    const int32_t sh = -((4 - int32_t((p - 0x20100AF0u) >> 5)) + 6);
+    r10 = Ls(r10, sh) + off;
+    r11 = Ls(r11, sh) + off;
+    const int32_t sx = W(3), sy = W(9);
+    const int32_t rx0 = Mul(sx, r10, 16), rx1 = Mul(sx, r11, 16), ry0 = Mul(sy, r10, 16), ry1 = Mul(sy, r11, 16);
+    int32_t lvl = int32_t((uint32_t(m.U32(p - 4)) + m.U32(p)) >> 8);
+    if (!(lvl < 0x2F)) lvl = 0x2F;
+    if (!(lvl > 0)) lvl = 0;
+    c17 = int32_t((uint32_t(c17) >> 8) << 8 | uint32_t(lvl));
+    c16 -= lvl << 25;
+    c17 += lvl << 25;
+    auto at = [&](int32_t a, int32_t rx, int32_t ry, int32_t* x, int32_t* y) {
+      int32_t c, s;
+      SinCos(uint32_t(a), &c, &s);
+      *x = Mul(rx, c, 30) + cx;
+      *y = Mul(ry, s, 30) + cy;
+    };
+    do {
+      int32_t x1, y1, x2, y2, x3, y3;
+      st.Colours(uint32_t(c17), uint32_t(c16));
+      at(ang, rx0, ry0, &x1, &y1);
+      ang += dang;
+      at(ang, rx1, ry1, &x2, &y2);
+      st.Line(x2, y2, x1, y1, flags);
+      st.Colours(uint32_t(c16), uint32_t(c17));
+      ang += dang;
+      at(ang, rx0, ry0, &x3, &y3);
+      st.Line(x3, y3, x2, y2, flags);
+    } while (--points > 0);
+    st.PenUp();
+    c16 = s16; c17 = s17;
+    c16 += 0x4000;
+    c17 -= 0x100000;
+    c16 -= 0x100000;
+    off += int32_t(uint32_t(off) << 16);
+    if (W(2) >> 16 & 1) ang = -ang;
+    ang += W(8);
+    cx += int32_t(uint32_t(cx) << 16);
+    cy += int32_t(uint32_t(cy) << 16);
+  } while (--rings > 0);
+}
+
+uint32_t StoreZ(const Px4& v) {
+  return (Store(Px{{v.c[0], v.c[1], v.c[2]}}, 0) & ~0xFFu) | (uint16_t(v.c[3]) >> 8);
+}
+
+// Variant 4 ($20300686): branching trees. Word 1's low 5 bits = arms (and colour steps), at angle word 8 + word 3
+// each, from the centre (word 0); each arm a trunk then a binary tree word 2 >> 24 deep, drawn depth first: branch
+// angles from the audio and a random walk (an LFSR at $20100980), lengths from word 13 and the audio; leaves = a
+// four-way star sized by the audio. Colours: a ramp (word 9 -> 11 by word 12, then -> word 10) by depth.
+void RaysTree(Ctx& ctx, Stream& st) {
+  Local& m = ctx.m;
+  auto W = [&](int i) { return int32_t(m.U32(kRec + 4 * uint32_t(i))); };
+  RaysRing(ctx, st);
+  {
+    const Px4 a = LoadZ(uint32_t(W(9))), b = LoadZ(uint32_t(W(11))), w = LoadZ(uint32_t(W(10)));
+    Px4 v4;
+    for (int c = 0; c < 4; ++c) v4.c[c] = int16_t(a.c[c] + MulHi(W(12) >> 16, int16_t(b.c[c] - a.c[c])));
+    const int n = W(1) & 31;
+    const int32_t step = RecipLs(m, n, 0, 30);
+    int32_t t = 0;
+    for (int i = 0; i <= n + 1; ++i) {
+      Px4 v;
+      for (int c = 0; c < 4; ++c) v.c[c] = int16_t(v4.c[c] + MulHi(t >> 16, int16_t(w.c[c] - v4.c[c])));
+      t += step;
+      m.Set(0x20100CB0 + 4 * uint32_t(i), StoreZ(v));
+    }
+  }
+  uint32_t seed = m.U32(0x20100980);
+  int arms = W(1) & 31;
+  int32_t arm_ang = W(8);
+  uint32_t src = kRec + 0x10;
+  do {
+    m.Set(0x20100CD4, m.U32(src));
+    src += 4;
+    m.Set(0x20100CD8, uint32_t(W(13)));
+    m.Set(0x20100CDC, uint32_t(W(1)) >> 16);
+    const int32_t a0 = arm_ang;
+    arm_ang += W(3);
+    // one arm ($20300742)
+    const uint32_t flags = uint32_t(W(2)) & 0xFF;
+    int32_t r17 = int32_t(uint32_t(W(0)) & 0xFFFF0000u), r18 = int32_t(uint32_t(W(0)) << 16);
+    int32_t r10 = int32_t(uint32_t(W(2)) >> 24);
+    int32_t r16 = int32_t(m.U32(0x20100CD8) << 2);
+    m.Set(0x201009B8, uint32_t(r10));
+    uint32_t sp = 0x20100B20;
+    int32_t r19 = -1, r12 = -1, r21 = 0, r27 = 0, r20 = a0, r26 = 0;
+    st.Colours(m.U32(0x20100CB0), m.U32(0x20100CB0));
+    {
+      int32_t c, s;
+      SinCos(uint32_t(r20), &c, &s);
+      const int32_t nx = r17 + Mul(r16, c, 30), ny = r18 + Mul(r16, s, 30);
+      st.Line(nx, ny, r17, r18, uint32_t(W(2)) & 0xFF);
+      st.PenUp();
+      r17 = nx; r18 = ny;
+    }
+    for (int guard = 0; guard < 1 << 16; ++guard) {
+      // a branch from (r17, r18)
+      const bool bit = seed & 1;
+      seed >>= 1;
+      if (bit) seed ^= 0xA3000000u;
+      const int32_t depth = int32_t(m.U32(0x201009B8)) - r10;
+      const uint32_t col = m.U32(0x20100CB0 + 4 * uint32_t(depth + 1));
+      st.Colours(col, col);
+      const uint32_t w2 = uint32_t(W(2));
+      int32_t idx = depth << 2;
+      if (!(uint32_t(r19) >> 31) && !(w2 >> 16 & 1)) idx += 4;
+      const uint32_t lv = m.U32(0x20100AF0 + uint32_t(idx)) >> 1;
+      r16 = int32_t(lv << 8);
+      int32_t len;
+      if (w2 >> 16 & 1) len = Mul(r19, int32_t(m.U32(0x20100CDC)), 0);
+      else {
+        int32_t v = Mul(int32_t(seed >> 16), int32_t(lv << 1), 17);
+        const int32_t lim = int32_t(m.U32(0x20100CDC)) + int32_t(uint32_t(depth + 1) << 13);
+        if (!(v - lim <= 0)) v = lim;
+        len = Mul(r19, v, 0);
+      }
+      r26 = r20 - len;
+      int32_t c, s;
+      SinCos(uint32_t(r26), &c, &s);
+      r16 = Mul(int32_t(m.U32(0x20100CD8)), r16, 16);
+      const int32_t dx = Mul(r16, c, 30), dy = Mul(r16, s, 30);
+      const int32_t saved[6] = {r16, r17, r18, r19, r20, r21};
+      for (int i = 0; i < 6; ++i) { m.Set(sp, uint32_t(saved[i])); sp += 0x10; }
+      r21 = 0;
+      st.Line(r17 + dx, r18 + dy, r17, r18, flags);
+      st.PenUp();
+      m.Set(0x20100CDC, uint32_t(W(12)) + m.U32(0x20100CDC));
+      r17 += dx;
+      r18 += dy;
+      r20 -= r19;
+      if (--r10 > 0) continue;
+      // a leaf: a four-way star
+      if (!(w2 >> 17 & 1)) {
+        const uint32_t lp = 0x201009D0 + (uint32_t(r27) << 5);
+        int32_t la = r26;
+        for (int q = 0; q < 4; ++q) {
+          st.Colours(0xD0901000u, m.U32(0x20100CD4) | (uint32_t(W(14)) >> 24));
+          SinCos(uint32_t(la), &c, &s);
+          la += 0x4000;
+          const int32_t l = Ls(Msb(int32_t(m.U32(lp))), -int32_t(uint32_t(W(1)) >> 8 & 0xFF));
+          st.Line(r17 + Mul(l, c, 30), r18 + Mul(l, s, 30), r17, r18, flags);
+          st.PenUp();
+        }
+      }
+      ++r27;
+      // back up the tree
+      auto pop = [&]() {
+        m.Set(0x20100CDC, m.U32(0x20100CDC) - uint32_t(W(12)));
+        int32_t v[6];
+        for (int i = 5; i >= 0; --i) { sp -= 0x10; v[i] = int32_t(m.U32(sp)); }
+        r16 = v[0]; r17 = v[1]; r18 = v[2]; r19 = v[3]; r20 = v[4]; r21 = v[5];
+      };
+      bool done = false;
+      if (r19 == r12) {
+        pop();
+        r21 = 1;
+        r19 = -r19;
+        ++r10;
+      } else {
+        for (;;) {
+          pop();
+          ++r10;
+          r19 = -r19;
+          r12 = r19;
+          if (r10 - int32_t(m.U32(0x201009B8)) > 0) { done = true; break; }
+          if (r21 == 0) break;
+        }
+        if (!done) r21 = 1;
+      }
+      if (done) break;
+    }
+  } while (--arms > 0);
+}
+
+}  // namespace
+
+void Rays(Ctx& ctx) {
+  Local& m = ctx.m;
+  m.Set(0x20100190, m.U32(0x20100190) & ~4u);
+  m.Set(0x2010098C, 0);
+  Stream st(ctx);
+  switch (int(m.U32(kRec + 0x3C) >> 8 & 0xFF)) {
+    case 1: RaysBurst(ctx, st); break;
+    case 2: RaysStar(ctx, st); break;
+    case 3: case 5: RaysRing(ctx, st); break;
+    case 4: RaysTree(ctx, st); break;
+    default: break;
+  }
+  st.End();
+}
+
 }  // namespace vlm2

@@ -29,7 +29,7 @@ struct Frame {
 // records point into).
 struct Ctx {
   Local m;
-  const uint8_t* bank = nullptr;
+  uint8_t* bank = nullptr;  // writable: routine 7 writes its shape stream there (the native side keeps its own copy)
   size_t bank_size = 0;
 };
 
@@ -43,5 +43,9 @@ void Layer(Ctx& ctx, const Frame& dst);
 // Record type 0071, routine 6: the object - the shape stream at bank offset word 7 (points, pen up, colours: what
 // routine 7 builds, or a built-in shape) drawn as soft round-ended lines, coloured from word 2 to word 3 along each.
 void Object(Ctx& ctx, const Frame& dst);
+
+// Record type 0031.xx07, routine 7: the rays - no pixels; writes a shape stream (one line per ray, colours from the
+// audio, mirrored by record word 2's low byte) into the bank at header +0x28, for the object (6) to draw.
+void Rays(Ctx& ctx);
 
 }  // namespace vlm2
