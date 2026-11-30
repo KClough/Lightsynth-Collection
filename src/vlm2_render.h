@@ -31,6 +31,9 @@ struct Ctx {
   Local m;
   uint8_t* bank = nullptr;  // writable: routine 7 writes its shape stream there (the native side keeps its own copy)
   size_t bank_size = 0;
+  // The pixel mode's chroma offset (linpixctl bit 28) as the last routine left it: most routines set it, the colour
+  // oscillators (9) clear it, the rays (7) and figures (8) only inherit it - and saturate their stored colours by it.
+  bool chnorm = true;
 };
 
 // Record type 0030, routine 5: the feedback. The record is at $20100080; src = the previous frame.
@@ -47,6 +50,14 @@ void Object(Ctx& ctx, const Frame& dst);
 // Record type 0031.xx07, routine 7: the rays - no pixels; writes a shape stream (one line per ray, colours from the
 // audio, mirrored by record word 2's low byte) into the bank at header +0x28, for the object (6) to draw.
 void Rays(Ctx& ctx);
+
+// Record type 0031.xx08, routine 8: the figures - no pixels; a shape stream like the rays' (variants 3 / 5: bars or
+// Lissajous strokes from the audio, colours along two palette ramps; 4: a harmonograph walk scaled by the audio).
+void Figure(Ctx& ctx);
+
+// Record type 0031.xx0a, routine 10: the figures as soft round dots drawn straight into the frame (routine 8's
+// figure logic; a dot at each stroke's end, sized and shaded by the audio).
+void FigureDots(Ctx& ctx, const Frame& dst);
 
 // Record type 0031.0009, routine 9: the colour oscillators - no pixels; palette entries (or, in mode 1, one scalar)
 // at $20100048 + 4 * (word 14 >> 16) from four cosines each (words 0, 1 = phases, 2 = levels), RGB -> YCrCb.

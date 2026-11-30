@@ -194,6 +194,23 @@ static int Records(const fs::path& dir, int only, const vlm2::Bank* bank) {
   struct Score { int n = 0; double exact = 0, diff = 0; int maxd = 0; long changed = 0, wrong = 0; };
   std::map<int, Score> score;
   bool first_bad = true;
+  // The pixel mode (chroma offset) before record k of frame f: the last earlier record that sets it (this frame,
+  // then the one before); the colour oscillators clear it in their RGB mode, most others set it.
+  auto chnorm_before = [&](uint32_t f, uint32_t k) {
+    for (int pass = 0; pass < 2; ++pass) {
+      auto it = fr.find(pass ? ((f - 1) & 0x7FFF) : f);
+      if (it == fr.end()) break;
+      for (auto r = it->second.rbegin(); r != it->second.rend(); ++r) {
+        if (r->first == 0 || (pass == 0 && r->first >= k)) continue;
+        const int ro = int(r->second.tag & 0xFF);
+        if (ro == 9) {
+          if (!(r->second.local.U32(0x201000B8) >> 8 & 1)) return false;
+        } else if (ro >= 1 && ro <= 6) return true;
+        else if (ro == 10) return true;
+      }
+    }
+    return true;
+  };
   for (auto& [f, ks] : fr) {
     auto prev = fr.find((f - 1) & 0x7FFF);
     if (prev == fr.end() || prev->second.empty() || !ks.count(0)) continue;
@@ -209,18 +226,28 @@ static int Records(const fs::path& dir, int only, const vlm2::Bank* bank) {
       std::vector<uint8_t> live = before.bank;  // the routines may write it (7's shape stream, 2.3's textures)
       if (live.empty() && bank) live = bank->bytes;
       if (!live.empty()) { ctx.bank = live.data(); ctx.bank_size = live.size(); }
+      ctx.chnorm = chnorm_before(f, k);
+      // The record as it came (some routines change their local copy, e.g. 8.4's phases): from the descriptor in the
+      // bank ($20100198 = its offset; record k-1 at + 64 (k-1)), when the tag there matches.
+      {
+        const size_t at = size_t(after.local.U32(0x20100198)) + 64 * size_t(k - 1);
+        if (at + 64 <= before.bank.size() && memcmp(&before.bank[at + 0x3C], &after.local.b[0xBC], 4) == 0)
+          memcpy(&ctx.m.b[0x80], &before.bank[at], 64);
+      }
       const vlm2::Frame s{src.data(), 360}, d{out.data(), 360};
       bool have = true;
       if (routine == 5) vlm2::Feedback(ctx, s, d);
       else if (routine == 1 && variant == 2) vlm2::Layer(ctx, d);
       else if (routine == 6) vlm2::Object(ctx, d);
       else if (routine == 7) vlm2::Rays(ctx);
+      else if (routine == 8) vlm2::Figure(ctx);
+      else if (routine == 10) vlm2::FigureDots(ctx, d);
       else if (routine == 2 && variant == 3) vlm2::Shade(ctx, d);
       else if (routine == 9) {
         memcpy(ctx.m.b, before.local.b, 0x80);  // the header area (palette) as it was before the record
         vlm2::Oscillators(ctx);
       } else have = false;
-      const int id = routine * 100 + (routine == 1 || routine == 2 || routine == 7 ? variant : 0);
+      const int id = routine * 100 + (routine == 1 || routine == 2 || routine >= 7 ? variant : 0);
       if (!have || (only >= 0 && routine != only)) continue;
       if (routine == 9) {  // no pixels: the header area / palette (in words) against the dump's local memory
         long changed = 0, wrong = 0;
@@ -242,7 +269,7 @@ static int Records(const fs::path& dir, int only, const vlm2::Bank* bank) {
         ++sc.n;
         continue;
       }
-      if (routine == 7 || (routine == 2 && variant == 3)) {  // no pixels: the bank it wrote (in words) against the dump's
+      if (routine == 7 || routine == 8 || (routine == 2 && variant == 3)) {  // no pixels: the bank it wrote (in words) against the dump's
         if (after.bank.size() != live.size() || before.bank.size() != live.size()) continue;
         long changed = 0, wrong = 0;
         for (size_t i = 0; i + 4 <= live.size(); i += 4) {

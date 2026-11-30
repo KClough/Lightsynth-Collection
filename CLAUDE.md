@@ -299,7 +299,12 @@ Edit / Write tools: Python edit scripts in shell heredocs have turned "\n" in C+
   2 zigzag star rings, 4 branching trees with an LFSR, 5 / ring = the audio spectrum ring), Shade variant 3 (2.3)
   on all 18 (paints the bank texture 1.2 maps), Oscillators (9) on all 52 (palette entries at $20100048 from four
   cosines, RGB -> YCrCb by dotp; mode 1 = one scalar; vlm2test scores it on local memory $20100000-$2010007F).
-  ov3 / ov8-10 now disassembled too (Private\VLM2\extract151). Whole frames: vlm2test --chain=<records dir> [--out=<dir>] runs
+  ov3 / ov8-10 now disassembled too (Private\VLM2\extract151). Figure (8) on all 28 (variants 5 - modes 0-3 - and 4;
+  a shape stream like 7's, scored on the bank). Ctx.chnorm = the pixel mode's chroma offset as the last routine left
+  it (9's RGB mode clears it, 1-6 and 10 set it; 7 and 8 inherit it, and 8's stored colour ramps saturate by it).
+  vlm2test --records takes each record from the descriptor in the dump's bank ($20100198 + 64 k), as it came.
+  FigureDots (10) on all 24: 8's figure logic with a soft round dot at each stroke's end, drawn into the frame
+  (clipped to area + band; four row buffers - each row shaded with the next row's distances, as the N501 does). Whole frames: vlm2test --chain=<records dir> [--out=<dir>] runs
   frames by our renderer alone (three buffers in turn, our own bank; only each record's inputs recorded) -
   effect 52: 150 of 150 frames identical to the N501's. Feedback = the block / tile scheme as the N501 (N x N blocks, N <= 32 from a
   14-pixel footprint; 16 x 16 source tiles, edge colour outside the 180 x 120 buffer), the view's centre 0x7FEF /

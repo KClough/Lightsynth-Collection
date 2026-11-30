@@ -96,6 +96,7 @@ constexpr uint32_t kRec = 0x20100080, kTile = 0x201009B0, kLine = 0x20100E50;
 void Feedback(Ctx& ctx, const Frame& src, const Frame& dst) {
   Local& m = ctx.m;
   if (m.U32(0x201001A8) == 0) return;  // no previous frame yet
+  ctx.chnorm = true;
   if (const uint32_t n = m.U32(kRec + 0x24)) m.Set(kRec + 0x2C, m.U32(0x20100048 + 4 * (n - 1)));  // fade colour
   uint32_t w[16];
   for (int i = 0; i < 16; ++i) w[i] = m.U32(kRec + 4 * i);
@@ -290,6 +291,7 @@ constexpr uint32_t kTexture = 0x201005B0;
 // brightness: dst + (texture - dst) * texture Y.
 void LayerTexture(Ctx& ctx, const Frame& dst) {
   Local& m = ctx.m;
+  ctx.chnorm = true;
   Area ar;
   if (!Clip(m, &ar)) return;
   const uint32_t toff = m.U32(kRec + 0x24);
@@ -507,6 +509,7 @@ void ObjRun(const Obj& o, const Frame& dst, int32_t x, int32_t y, int n, int32_t
 // One line from shape point a to b (x << 16 | y, shape units): placed, its colours, then drawn row by row in bands.
 void Segment(Ctx& ctx, const Frame& dst, uint32_t wa, uint32_t wb) {
   Local& m = ctx.m;
+  ctx.chnorm = true;
   Obj o;
   o.m = &m;
   const uint32_t style = m.U32(kRec + 0x14);
@@ -1093,6 +1096,7 @@ void Oscillators(Ctx& ctx) {
       ch[3] >>= 2;
       const uint32_t word = ch[0] << 24 | (ch[1] << 16 | ch[2] << 8) | ch[3];
       m.Set(dst, word);
+      ctx.chnorm = false;
       // ... then to YCrCb in place: the 3 x 4 matrix at $201007C0 (dotp), scaled by $201007F0, + (1/16, 1/2, 1/2);
       // no chroma offset in this pixel mode
       const int32_t a[4] = {int32_t(word >> 24) << 6, int32_t(word >> 16 & 0xFF) << 6, int32_t(word >> 8 & 0xFF) << 6,
@@ -1117,9 +1121,482 @@ void Oscillators(Ctx& ctx) {
   } while (--n > 0);
 }
 
+// ---- the figures (routine 8): a shape stream, like the rays
+namespace {
+
+Px4 LoadZc(uint32_t w, bool chnorm) {
+  if (chnorm) return LoadZ(w);
+  return {{int16_t((w >> 24) << 6), int16_t((w >> 16 & 0xFF) << 6), int16_t((w >> 8 & 0xFF) << 6),
+           int16_t((w & 0xFF) << 8)}};
+}
+uint32_t StoreZc(const Px4& v, bool chnorm) {
+  if (chnorm) return StoreZ(v);
+  uint32_t out = uint32_t(uint16_t(v.c[3]) >> 8);
+  for (int k = 0; k < 3; ++k) {
+    const int16_t h = v.c[k];
+    out |= uint32_t(h < 0 ? 0 : h >= 0x4000 ? 0xFF : h >> 6) << (24 - 8 * k);
+  }
+  return out;
+}
+
+constexpr uint32_t kRampA = 0x20100CC0, kRampB = 0x20100CD0;  // ramp A + step at +0xC, ramp B + step at +0x4
+
+// Two colour ramps over `count` steps between palette entries (word 3's bytes: 3 -> 2 and 1 -> 0), kept as stored
+// pixels (so each step saturates by the inherited pixel mode).
+void Ramps(Ctx& ctx, int32_t count, uint32_t base = kRampA) {
+  Local& m = ctx.m;
+  const uint32_t w3 = m.U32(kRec + 0xC);
+  const int32_t inv = RecipLs(m, count, 0, 30);
+  auto pal = [&](uint32_t i) { return LoadZc(m.U32(0x20100048 + 4 * i), ctx.chnorm); };
+  const uint32_t starts[2] = {base, base + 0x10}, steps[2] = {base + 0xC, base + 0x14};
+  for (int r = 0; r < 2; ++r) {
+    const Px4 a = pal(w3 >> (24 - 16 * r) & 0xFF), b = pal(w3 >> (16 - 16 * r) & 0xFF);
+    m.Set(starts[r], StoreZc(a, ctx.chnorm));
+    Px4 d;
+    for (int c = 0; c < 4; ++c) d.c[c] = MulHi(inv >> 16, int16_t(b.c[c] - a.c[c]));
+    d.c[3] = 0;
+    m.Set(steps[r], StoreZc(d, ctx.chnorm));
+  }
+}
+void RampsStep(Ctx& ctx, uint32_t base = kRampA) {
+  Local& m = ctx.m;
+  const uint32_t starts[2] = {base, base + 0x10}, steps[2] = {base + 0xC, base + 0x14};
+  for (int r = 0; r < 2; ++r) {
+    const Px4 a = LoadZc(m.U32(starts[r]), ctx.chnorm), d = LoadZc(m.U32(steps[r]), ctx.chnorm);
+    Px4 v;
+    for (int c = 0; c < 4; ++c) v.c[c] = int16_t(a.c[c] + d.c[c]);
+    m.Set(starts[r], StoreZc(v, ctx.chnorm));
+  }
+}
+uint32_t LowFrom(uint32_t c, uint32_t low) { return (c >> 8 << 8) | low; }
+
+// Variants 3 / 5 ($203006AC, when word 2 bit 16 + 2 is set): `word 6` steps from (word 0 + word 4 * word 6 / 2,
+// word 1), moving left by word 4; at each an audio pair (msb or level, word 8) scaled by word 5 draws, by word 7:
+// 0 a bar between the two heights, 1 a bar up from the base line, 2 / 3 a stroke between two Lissajous points
+// (cosines of phases words 10 / 11, stepping; radius word 9, + the audio; 3 scales the two ends by word 12's
+// halves); word 14 bit 0 mirrors the strokes. A quarter size, mirrored by word 2's second byte.
+void FigureBars(Ctx& ctx, Stream& st) {
+  Local& m = ctx.m;
+  auto W = [&](int i) { return int32_t(m.U32(kRec + 4 * uint32_t(i))); };
+  if (!(uint32_t(W(2)) >> 18 & 1)) return;
+  int32_t x = W(0), y = W(1);
+  const int32_t dx = W(4), k = W(5);
+  int32_t count = W(6);
+  {
+    const int32_t r0 = Mul(count, dx, 1);
+    if (W(8) != 1) y += int32_t(uint32_t(k) << 5);
+    x += r0;
+  }
+  Ramps(ctx, count);
+  int32_t a0 = int32_t(uint32_t(W(10)) >> 16), a1 = int32_t(uint32_t(W(11)) >> 16);
+  uint32_t audio = 0x201009E0;
+  const uint32_t flags = uint32_t(W(2)) >> 8 & 0xFF;
+  auto quarter = [&](int32_t x0, int32_t y0, int32_t x1, int32_t y1) {
+    auto q = [](int32_t v) { return Mul(0x4000, v, 16); };
+    st.Line(q(x0), q(y0), q(x1), q(y1), flags);
+  };
+  auto cosine = [](int32_t a) {
+    int32_t c, s;
+    SinCos(uint32_t(a), &c, &s);
+    return c;
+  };
+  do {
+    const int32_t mode = W(7);
+    const uint32_t l1 = m.U32(audio);
+    audio += 4;
+    const uint32_t l2 = m.U32(audio);
+    int32_t h1, h2;
+    if (W(8) == 0) {
+      h1 = Mul(k, Msb(int32_t(l1)) * 2, 0);
+      h2 = Mul(k, Msb(int32_t(l2)) * 2, 0);
+    } else {
+      h1 = Mul(k, int32_t(l1 << 3), 22);
+      h2 = Mul(k, int32_t(l2 << 3), 22);
+    }
+    {  // the colour 0x3F00 / 0x4000 of the way from ramp A to ramp B
+      const Px4 a = LoadZc(m.U32(kRampA), ctx.chnorm), b = LoadZc(m.U32(kRampB), ctx.chnorm);
+      Px4 v;
+      for (int c = 0; c < 3; ++c) v.c[c] = int16_t(a.c[c] + MulHi(0x3F00, int16_t(b.c[c] - a.c[c])));
+      v.c[3] = a.c[3];
+      m.Set(0x20100CC4, StoreZc(v, ctx.chnorm));
+      m.Set(0x20100CC8, StoreZc(v, ctx.chnorm));
+    }
+    auto colours = [&]() {
+      uint32_t c1 = m.U32(0x20100CC4), c2 = m.U32(kRampA);
+      if (const uint32_t w13 = uint32_t(W(13))) { c1 = LowFrom(c1, w13 >> 16); c2 = LowFrom(c2, w13 & 0xFFFF); }
+      st.Colours(c2, c1);
+    };
+    if (mode == 0) {
+      st.Colours(m.U32(0x20100CC8), m.U32(0x20100CC4));
+      quarter(x, y - h1, x, y - h2);
+    } else if (mode == 1) {
+      colours();
+      quarter(x, y, x, y - h1);
+      st.PenUp();
+    } else {
+      colours();
+      const int32_t d0 = W(10) & 0xFFFF, d1 = W(11) & 0xFFFF, r20 = W(9);
+      auto stroke = [&](int32_t p0, int32_t p1) {
+        const int32_t ca = cosine(p0), cb = cosine(p1);
+        int32_t ex, ey, fx, fy;
+        if (mode != 3) {
+          ex = Mul(r20, ca, 30); ey = Mul(r20, cb, 30);
+          const int32_t r = int32_t(uint32_t(h1) << 1) + r20;
+          fx = Mul(r, ca, 30); fy = Mul(r, cb, 30);
+        } else {
+          const int32_t s0 = int32_t(uint32_t(W(12)) >> 16), s1 = W(12) & 0xFFFF;
+          const int32_t r = Mul(s0, h1, 14) + r20;
+          ex = Mul(r, ca, 30); ey = Mul(r, cb, 30);
+          const int32_t ca2 = cosine(int32_t(m.U32(0x201009BC))), cb2 = cosine(int32_t(m.U32(0x201009C0)));
+          const int32_t r2 = Mul(s1, h2, 16) + r20;
+          fx = Mul(r2, ca2, 30); fy = Mul(r2, cb2, 30);
+        }
+        quarter(x + ex, y + ey, x + fx, y + fy);
+        st.PenUp();
+      };
+      m.Set(0x201009BC, uint32_t(a0 + d0));
+      m.Set(0x201009C0, uint32_t(a1 + d1));
+      stroke(a0, a1);
+      if (W(14) & 1) {
+        const int32_t b0 = 0x10000 - a0, b1 = 0x10000 - a1;
+        m.Set(0x201009BC, uint32_t(b0 - d0));
+        m.Set(0x201009C0, uint32_t(b1 - d1));
+        stroke(b0, b1);
+      }
+      a0 += d0;
+      a1 += d1;
+    }
+    x -= dx;
+    RampsStep(ctx);
+  } while (--count > 0);
+}
+
+// Variant 4 ($20300A10): a harmonograph walk. Word 14's bytes first patch record words (high halves) from the
+// oscillators' scalars; then word 13 steps: two sums of three cosines (phases words 4-9, each its own step in the
+// high half, written back) give a point scaled by word 10's high half and one further out by the audio and word 10's
+// low half; a line between them, the walk moving left by the second sum; colours along the two ramps.
+void FigureWalk(Ctx& ctx, Stream& st) {
+  Local& m = ctx.m;
+  auto W = [&](int i) { return int32_t(m.U32(kRec + 4 * uint32_t(i))); };
+  int32_t x = W(0);
+  const int32_t y = W(1);
+  int32_t count = W(13) & 0xFFFF;
+  Ramps(ctx, count);
+  for (uint32_t b = uint32_t(W(14)); (b & 0xFF) != 0; b >>= 8) {
+    const uint32_t v = b & 0xFF, addr = 0x2010008C + ((v >> 4) << 2);
+    const int32_t s = int32_t(m.U32(0x20100044 + ((v & 0xF) << 2))) >> 6;
+    m.Set(addr, uint32_t(s) << 16 | (m.U32(addr) & 0xFFFF));
+  }
+  uint32_t audio = 0x201009E0;
+  do {
+    uint32_t c1 = m.U32(kRampA), c2 = m.U32(kRampB);
+    if (const uint32_t w11 = uint32_t(W(11))) { c1 = LowFrom(c1, w11 >> 16); c2 = LowFrom(c2, w11 & 0xFFFF); }
+    st.Colours(c2, c1);
+    int32_t sums[2];
+    uint32_t p = kRec + 0x10;
+    for (int g = 0; g < 2; ++g) {
+      int32_t sum = 0;
+      for (int i = 0; i < 3; ++i) {
+        const uint32_t w = m.U32(p);
+        const int32_t step = int32_t(w) >> 16;
+        const uint32_t ph = (uint32_t(step) + (w & 0xFFFF)) & 0xFFFF;
+        m.Set(p, uint32_t(step) << 16 | ph);
+        p += 4;
+        int32_t c, s;
+        SinCos(ph, &c, &s);
+        sum += c >> 14;
+      }
+      m.Set(0x20100CD8 + 4 * uint32_t(g), uint32_t(sum));
+      sums[g] = sum;
+    }
+    const uint32_t w10 = uint32_t(W(10));
+    const int32_t r2 = int32_t((w10 >> 16) << 8), r7 = int32_t((w10 & 0xFFFF) << 8);
+    const int32_t ax = Mul(sums[0], r2, 16) + x, ay = Mul(sums[1], r2, 16) + y;
+    const int32_t lv = int32_t(m.U32(audio) << 5);
+    audio += 4;
+    const int32_t r = Mul(lv, r7, 28) + r2;
+    const int32_t bx = Mul(r, sums[0], 16) + x, by = Mul(r, sums[1], 16) + y;
+    st.Line(bx, by, ax, ay, uint32_t(W(2)) & 0xFF);
+    st.PenUp();
+    x -= sums[1];
+    RampsStep(ctx);
+  } while (--count > 0);
+}
+
+// ---- routine 10: the figures as soft dots drawn straight into the frame
+constexpr uint32_t kDotRamp = 0x20100D60;  // its ramps: A $D60 (+$D6C step), B $D70 (+$D74); in-between $D64 / $D68
+
+struct DotCtx {
+  Ctx& ctx;
+  const Frame& dst;
+  int32_t intensity = 0;  // r13: how far the dot's centre goes toward its colour
+};
+
+// One soft dot ($20300CB8): centre from the point (half size, mirrored in x, about (179.5, 119.5)), size $20100C70
+// (at most 15), colour $20100C50. Clipped to the area and the band ($20300E86: the band repeats by its stride, ten
+// times at most); drawn row by row through four row buffers - and as on the N501, each row is shaded with the
+// distances of the row below it (the buffer filled one row ahead).
+void Dot(DotCtx& dc, int32_t bx, int32_t by) {
+  Local& m = dc.ctx.m;
+  int32_t r4 = 0xB38000 - (bx >> 1), r5 = 0x778000 + (by >> 1);
+  int32_t r6 = int32_t(m.U32(0x20100C70));
+  if (!(r6 <= 0xF0000)) r6 = 0xF0000;
+  int32_t r7 = r6;
+  const uint32_t g = m.U32(0x2010003C);
+  r4 = Mul(int32_t(g >> 16), r4, 16) - (r6 >> 1);
+  r5 = Mul(int32_t(g & 0xFFFF), r5, 16) - (r7 >> 1);
+  const int32_t c30[4] = {r4, r5, r6, r7};
+  const uint32_t cols = m.U32(0x20100030), rows = m.U32(0x20100034);
+  const int32_t r20 = int32_t((cols & 0xFFFF) << 16), r21 = int32_t((cols >> 16) << 16);
+  const int32_t r22 = int32_t((rows & 0xFFFF) << 16), r23 = int32_t((rows >> 16) << 16);
+  const uint32_t per = m.U32(0x20100020);
+  int32_t r25 = int32_t(per * m.U32(0x2010018C)), r26 = r25 + int32_t(per) - 1;
+  const int32_t r27 = int32_t(per * m.U32(0x20100024));
+  auto fl = [](int32_t v) { return int32_t(uint32_t(v) & 0xFFFF0000u); };
+  r4 = fl(r4); r5 = fl(r5); r6 = fl(r6); r7 = fl(r7);
+  for (int tries = 0;;) {
+    const int32_t r0 = r5 + r7, r1 = r4 + r6;
+    if (r5 > r23 || r0 <= r22 || r4 > r21 || r1 <= r20 || r23 < r25) return;
+    if (!(r22 >= r26)) {
+      const int32_t y0 = r22 > r25 ? r22 : r25, y1 = r23 < r26 ? r23 : r26;
+      if (!(r5 > y1) && !(r0 <= y0) && !(r4 > r21) && !(r1 <= r20)) {
+        // the dot ($20300D02), from the unrounded corner and size
+        int32_t x = c30[0], y = c30[1], w = c30[2], h = c30[3];
+        const int32_t half = int32_t(uint32_t(w) >> 1);
+        const int32_t cx = x + half, cy = y + half;
+        const int32_t rr = Mul(half, int32_t(uint32_t(h) >> 1), 16);
+        m.Set(0x20100C40, uint32_t(rr));
+        x = fl(x); y = fl(y);
+        w = int32_t(((uint32_t(w) >> 16) + 1) << 16);
+        h = int32_t(((uint32_t(h) >> 16) + 1) << 16);
+        if (y - y0 < 0) { h += y - y0; y = y0; }
+        if (y1 - r0 < 0) h += y1 - r0;
+        if (x - r20 < 0) { w += x - r20; x = r20; }
+        if (r21 - r1 < 0) w += r21 - r1;
+        const int32_t inv = RecipLs(m, rr, 16, 30);
+        m.Set(0x20100C44, uint32_t(inv));
+        const int32_t n = (h >> 16) + 1;
+        if (n > 0) {
+          dc.ctx.chnorm = true;  // linpixctl $10400040
+          const int32_t width = w >> 16;
+          if (width > 0) {
+            const Px col = Load(m.U32(0x20100C50));
+            // rows y .. y + n - 2 are drawn, each with the distances of the next row
+            for (int32_t i = 1; i < n; ++i) {
+              const int py = (y >> 16) + i - 1;
+              const int32_t dy = (y + int32_t(uint32_t(i) << 16)) - cy;
+              int32_t dx = x - cx;
+              const int32_t r8 = Mul(dy, dy, 16);
+              int32_t r9 = rr - (r8 + Mul(dx, dx, 16));
+              bool inside = r9 > 0;
+              for (int p = 0; p < width; ++p) {
+                const int px = (x >> 16) + p;
+                const int32_t t = Mul(inv, r9, 16);
+                dx += 0x10000;
+                if (inside) {
+                  const uint32_t old = Get(dc.dst, px, py);
+                  const Px pix = Load(old);
+                  const int32_t k = 0x40000000 - Mul(t, dc.intensity, 30);
+                  Px o;
+                  for (int c = 0; c < 3; ++c) o.c[c] = int16_t(col.c[c] + MulHi(k >> 16, int16_t(pix.c[c] - col.c[c])));
+                  Put(dc.dst, px, py, Store(o, old));
+                }
+                r9 = rr - (r8 + Mul(dx, dx, 16));
+                inside = r9 > 0;
+              }
+            }
+          }
+        }
+      }
+    }
+    if (!(++tries < 10)) return;
+    r25 += r27;
+    r26 += r27;
+  }
+}
+
+// A dot at each of a point's mirror images (by the flag bits, as Stream::Line's images).
+void Dots(DotCtx& dc, int32_t x, int32_t y, uint32_t flags) {
+  for (int pass = 0; pass < 2; ++pass) {
+    const uint32_t f = flags >> (4 * pass);
+    int32_t a = pass ? y : x, b = pass ? -x : y;
+    for (int k = 0; k < 4; ++k) {
+      if (f >> k & 1) Dot(dc, a, b);
+      if (k == 0 || k == 2) b = -b;
+      else if (k == 1) a = -a;
+    }
+  }
+}
+
+// Variants 3 / 5 ($203006C0): as routine 8's FigureBars, but a dot at each stroke's end (size and intensity from
+// the audio level and word 13), in the ramp colour.
+void DotBars(DotCtx& dc) {
+  Ctx& ctx = dc.ctx;
+  Local& m = ctx.m;
+  auto W = [&](int i) { return int32_t(m.U32(kRec + 4 * uint32_t(i))); };
+  if (!(uint32_t(W(2)) >> 18 & 1)) return;
+  int32_t x = W(0), y = W(1);
+  const int32_t dx = W(4), k = W(5);
+  int32_t count = W(6);
+  {
+    const int32_t r0 = Mul(count, dx, 1);
+    if (W(8) != 1) y += int32_t(uint32_t(k) << 5);
+    x += r0;
+  }
+  Ramps(ctx, count, kDotRamp);
+  int32_t a0 = int32_t(uint32_t(W(10)) >> 16), a1 = int32_t(uint32_t(W(11)) >> 16);
+  uint32_t audio = 0x20100AB0;
+  const uint32_t flags = uint32_t(W(2)) >> 8 & 0xFF;
+  auto q = [](int32_t v) { return Mul(0x4000, v, 16); };
+  auto cosine = [](int32_t a) {
+    int32_t c, s;
+    SinCos(uint32_t(a), &c, &s);
+    return c;
+  };
+  do {
+    const int32_t mode = W(7);
+    const uint32_t l1 = m.U32(audio);
+    audio += 4;
+    const uint32_t l2 = m.U32(audio);
+    int32_t h1, h2;
+    if (W(8) == 0) {
+      h1 = Mul(k, Msb(int32_t(l1)) * 2, 0);
+      h2 = Mul(k, Msb(int32_t(l2)) * 2, 0);
+    } else {
+      h1 = Mul(k, int32_t(l1 << 3), 22);
+      h2 = Mul(k, int32_t(l2 << 3), 22);
+      const uint32_t w13 = uint32_t(W(13));
+      dc.intensity = int32_t(uint32_t(std::abs(Mul(h1, int32_t(w13 & 0xFFFF), 1))) + ((w13 >> 24) << 24));
+      m.Set(0x20100C70, uint32_t(std::abs(Mul(h1, int32_t(w13 >> 16 & 0xFF), 3)) + 0x10000));
+    }
+    {
+      const Px4 a = LoadZc(m.U32(kDotRamp), ctx.chnorm), b = LoadZc(m.U32(kDotRamp + 0x10), ctx.chnorm);
+      Px4 v;
+      for (int c = 0; c < 3; ++c) v.c[c] = int16_t(a.c[c] + MulHi(0x3F00, int16_t(b.c[c] - a.c[c])));
+      v.c[3] = a.c[3];
+      m.Set(0x20100D64, StoreZc(v, ctx.chnorm));
+      m.Set(0x20100D68, StoreZc(v, ctx.chnorm));
+    }
+    if (mode == 0) {
+      m.Set(0x20100C50, m.U32(0x20100D68));
+      Dots(dc, q(x), q(y - h2), flags);
+    } else if (mode == 1) {
+      uint32_t c = m.U32(kDotRamp);
+      if (const uint32_t w13 = uint32_t(W(13))) c = LowFrom(c, w13 & 0xFFFF);
+      m.Set(0x20100C50, c);
+      Dots(dc, q(x), q(y - h1), flags);
+    } else {
+      m.Set(0x20100C50, m.U32(kDotRamp));
+      const int32_t d0 = W(10) & 0xFFFF, d1 = W(11) & 0xFFFF, r20 = W(9);
+      auto stroke = [&](int32_t p0, int32_t p1) {
+        const int32_t ca = cosine(p0), cb = cosine(p1);
+        int32_t fx, fy;
+        if (mode != 3) {
+          const int32_t r = int32_t(uint32_t(h1) << 1) + r20;
+          fx = Mul(r, ca, 30); fy = Mul(r, cb, 30);
+        } else {
+          const int32_t ca2 = cosine(int32_t(m.U32(0x20100D40))), cb2 = cosine(int32_t(m.U32(0x20100D44)));
+          const int32_t r2 = Mul(W(12) & 0xFFFF, h2, 16) + r20;
+          fx = Mul(r2, ca2, 30); fy = Mul(r2, cb2, 30);
+        }
+        Dots(dc, q(x + fx), q(y + fy), flags);
+      };
+      m.Set(0x20100D40, uint32_t(a0 + d0));
+      m.Set(0x20100D44, uint32_t(a1 + d1));
+      stroke(a0, a1);
+      if (W(14) & 1) {
+        const int32_t b0 = 0x10000 - a0, b1 = 0x10000 - a1;
+        m.Set(0x20100D40, uint32_t(b0 - d0));
+        m.Set(0x20100D44, uint32_t(b1 - d1));
+        stroke(b0, b1);
+      }
+      a0 += d0;
+      a1 += d1;
+    }
+    x -= dx;
+    RampsStep(ctx, kDotRamp);
+  } while (--count > 0);
+}
+
+// Variant 4 ($20300A1E): routine 8's harmonograph walk with a dot at each step's outer point (scales >> 14; size and
+// intensity from the audio and word 11), in ramp B's colour.
+void DotWalk(DotCtx& dc) {
+  Ctx& ctx = dc.ctx;
+  Local& m = ctx.m;
+  auto W = [&](int i) { return int32_t(m.U32(kRec + 4 * uint32_t(i))); };
+  int32_t x = W(0);
+  const int32_t y = W(1);
+  int32_t count = W(13) & 0xFFFF;
+  Ramps(ctx, count, kDotRamp);
+  for (uint32_t b = uint32_t(W(14)); (b & 0xFF) != 0; b >>= 8) {
+    const uint32_t v = b & 0xFF, addr = 0x2010008C + ((v >> 4) << 2);
+    const int32_t s = int32_t(m.U32(0x20100044 + ((v & 0xF) << 2))) >> 6;
+    m.Set(addr, uint32_t(s) << 16 | (m.U32(addr) & 0xFFFF));
+  }
+  uint32_t audio = 0x20100AB0;
+  do {
+    m.Set(0x20100C50, m.U32(kDotRamp + 0x10));
+    int32_t sums[2];
+    uint32_t p = kRec + 0x10;
+    for (int g = 0; g < 2; ++g) {
+      int32_t sum = 0;
+      for (int i = 0; i < 3; ++i) {
+        const uint32_t w = m.U32(p);
+        const int32_t step = int32_t(w) >> 16;
+        const uint32_t ph = (uint32_t(step) + (w & 0xFFFF)) & 0xFFFF;
+        m.Set(p, uint32_t(step) << 16 | ph);
+        p += 4;
+        int32_t c, s;
+        SinCos(ph, &c, &s);
+        sum += c >> 14;
+      }
+      m.Set(0x20100D78 + 4 * uint32_t(g), uint32_t(sum));
+      sums[g] = sum;
+    }
+    const uint32_t w10 = uint32_t(W(10)), w11 = uint32_t(W(11));
+    const int32_t r2 = int32_t((w10 >> 16) << 8), r7 = int32_t((w10 & 0xFFFF) << 8);
+    int32_t lv = int32_t(m.U32(audio) << 3);
+    audio += 4;
+    dc.intensity = int32_t(uint32_t(std::abs(Mul(lv, int32_t(w11 & 0xFFFF), 3))) + ((w11 >> 24) << 24));
+    m.Set(0x20100C70, uint32_t(std::abs(Mul(lv, int32_t(w11 >> 16 & 0xFF), 5)) + 0x10000));
+    lv = int32_t(uint32_t(lv) << 2);
+    const int32_t r = Mul(lv, r7, 28) + r2;
+    Dots(dc, Mul(r, sums[0], 14) + x, Mul(r, sums[1], 14) + y, uint32_t(W(2)) & 0xFF);
+    m.Set(0x20100C50, m.U32(kDotRamp));
+    x -= sums[1];
+    RampsStep(ctx, kDotRamp);
+  } while (--count > 0);
+}
+
+}  // namespace
+
+void FigureDots(Ctx& ctx, const Frame& dst) {
+  DotCtx dc{ctx, dst};
+  ctx.m.Set(0x20100190, ctx.m.U32(0x20100190) & ~4u);
+  switch (int(ctx.m.U32(kRec + 0x3C) >> 8 & 0xFF)) {
+    case 3: case 5: DotBars(dc); break;
+    case 4: DotWalk(dc); break;
+    default: break;
+  }
+}
+
+void Figure(Ctx& ctx) {
+  Local& m = ctx.m;
+  m.Set(0x20100190, m.U32(0x20100190) & ~4u);
+  m.Set(0x2010098C, 0);
+  Stream st(ctx);
+  switch (int(m.U32(kRec + 0x3C) >> 8 & 0xFF)) {
+    case 3: case 5: FigureBars(ctx, st); break;
+    case 4: FigureWalk(ctx, st); break;
+    default: break;
+  }
+  st.End();
+}
+
 void Shade(Ctx& ctx, const Frame& dst) {
   (void)dst;
   Local& m = ctx.m;
+  ctx.chnorm = true;
   const int variant = int(m.U32(kRec + 0x3C) >> 8 & 0xFF);
   if (variant != 3 || !ctx.bank) return;
   // Variant 3 ($20300568): the record's 16 x 16 texture (bank offset word 0) fades toward word 1's colour by word 2,
