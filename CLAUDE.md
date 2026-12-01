@@ -427,7 +427,13 @@ Edit / Write tools: Python edit scripts in shell heredocs have turned "\n" in C+
   of bug - a step's angle split across presents). The N501 frames themselves were right all along (bit-exact). Tried first and dropped: three chained sub-steps with roots (zoom^(1/3), every keep^(1/3)) - the
   draws interleaved with the decay settle at other levels (dimmer lines, other colours) and overshoots (keep < 0) have
   no real root. Widescreen: Configure(w, h, aspect) - the canvas reaches past the view left and right
-  (176 * aspect / (4/3) view pixels); corners whose source left the buffer show the edge colour, as the N501's own.
+  (176 * aspect / (4/3) view pixels). In 4:3 a feedback source outside the buffer takes the edge colour, as on the
+  N501; on a wider canvas there's no such test (Canvas::Inside) - its far corners are 159 view pixels from the
+  centre (4:3: 106), so a zoom with a turn pulled them from far past the 120 rows: big edge-colour wedges, fed back
+  and turned each frame, dark blades sweeping out of the edges (the owner saw it in effect 52: x 1.32, 17 deg a
+  frame); now they continue the picture's edge. Layer 1.2's quadratic texture coordinates run straight on (the
+  slope at the edge) past the N501's own pixels (TexPoly): carried on, the quadratic repeated the texture faster and
+  faster toward the sides.
   Tests: vlm2test --engine ... --hd=WxH[:aspect] (BMPs e<fx>_<frame>_hd.bmp beside the native ones; timing line),
   VLM2_HD_STEPS=3 (60 a second), VLM2_CLIP=a:b (every HD picture of fields a..b-1 -> clip_<field>.bmp),
   VLM2_HDLIST=1 (the last frame's commands), VLM2_HD_PROFILE=1 (ms per command kind, one thread), VLM2_HD_THREADS=n,

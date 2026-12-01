@@ -989,6 +989,10 @@ static int EngineTest(const fs::path& firmware, const fs::path& music, int effec
                  k.by, k.pen, k.k, k.ca.c[0], k.ca.c[1], k.ca.c[2], k.ca.c[3], k.cb.c[0], k.cb.c[1], k.cb.c[2],
                  k.cb.c[3]);
         if constexpr (requires { k.rr; }) printf(" %.1f,%.1f r %.1f centre keep %.3f colour %.0f %.0f %.0f", k.cx, k.cy, std::sqrt(k.rr), 1 - k.kk * k.rr, k.colour.c[0], k.colour.c[1], k.colour.c[2]);
+        if constexpr (requires { k.tex; })  // (texels: / 65536)
+          printf(" o %.1f,%.1f uv0 %.3f,%.3f a %.4f b %.4f da %.5f db %.5f ra %.4f rb %.4f rda %.5f rdb %.5f",
+                 k.ox, k.oy, k.u0 / 65536, k.v0 / 65536, k.a / 65536, k.b / 65536, k.da / 65536, k.db / 65536,
+                 k.ra / 65536, k.rb / 65536, k.rda / 65536, k.rdb / 65536);
         if constexpr (requires { k.dux; })
           printf(" o %.0f,%.0f src %.2f,%.2f d %.4f %.4f %.4f %.4f sh %.2f,%.2f decay %.3f", k.ox, k.oy, k.u0, k.v0,
                  k.dux, k.duy, k.dvx, k.dvy, k.shx, k.shy, k.decay);

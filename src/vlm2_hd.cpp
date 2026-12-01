@@ -116,6 +116,15 @@ inline void PutQ(HdPx& d, V v, bool round) {
 }
 }  // namespace
 
+// Layer 1.2's texture coordinates along a row or column: a i + da i (i - 1) / 2 (the N501's quadratic steps) over
+// the pixels it drew, [lo, hi]; beyond them (a wider canvas) straight on with the slope at the edge. The quadratic
+// carried on bends harder and harder: the texture repeated ever faster toward the sides, a strobing kaleidoscope at
+// the edges of widescreen (effect 52), nothing the N501 ever drew.
+inline double TexPoly(double i, double lo, double hi, double a, double da) {
+  const double c = i < lo ? lo : i > hi ? hi : i;
+  return a * c + da * c * (c - 1) * 0.5 + (a + da * (c - 0.5)) * (i - c);
+}
+
 // A line as the N501 places it: the top end first, its colour the base; the colour's position along the longer axis
 // from the bottom end (Canvas::Draw and Encode).
 struct LineGeom {
@@ -223,12 +232,29 @@ struct HdRenderer::Canvas {
     return _mm_mul_ps(_mm_add_ps(a, b), Set1(0.25f));
   }
 
+  // The feedback's buffer test: a source outside [ul, ur) x [vt, vb) (before the record's shift) takes the edge
+  // colour, as on the N501 - in 4:3. On a wider canvas no test: a source past it continues the picture's edge (as a
+  // read past the canvas always does). There the canvas's far corners are 159 view pixels from the centre (4:3: 106),
+  // so a zoom with a turn pulls them from far beyond the N501's 120 rows: big wedges of the edge colour, fed back and
+  // turned each frame - dark blades sweeping out from the edges (effect 52: x 1.32 and 17 deg a frame), where the
+  // N501 blacks out only a few corner pixels.
+  bool Wide() const { return R - L > kViewR - kViewL + 0.5f; }
+  void Inside(const HdFeedback& f, float& ul, float& ur, float& vt, float& vb) const {
+    if (Wide()) {
+      ul = vt = -1e30f;
+      ur = vb = 1e30f;
+      return;
+    }
+    ul = L - float(f.shx); ur = R + kBufExtra - float(f.shx); vt = T - float(f.shy); vb = B - float(f.shy);
+  }
+
   void Draw(const HdFeedback& f) const {
     const HdArea a = Fit(f.area);
     int x0, x1, y0, y1;
     Cols(a.x0, a.x1, x0, x1);
     Rows(a.y0, a.y1, y0, y1);
-    const float ul = L - float(f.shx), ur = R + kBufExtra - float(f.shx), vt = T - float(f.shy), vb = B - float(f.shy);
+    float ul, ur, vt, vb;
+    Inside(f, ul, ur, vt, vb);
     const V fade = Ld(f.fade), edge = Ld(f.edge), decay = Set1(f.decay);
     for (int py = y0; py < y1; ++py) {
       const double y = Y(py), xa = X(x0);
@@ -292,14 +318,17 @@ struct HdRenderer::Canvas {
     Cols(a.x0, a.x1, x0, x1);
     Rows(a.y0, a.y1, y0, y1);
     constexpr double kTexel = 1.0 / 65536;
+    // the N501's own pixels (centres) in i / r
+    const double ilo = f.area.x0 + 0.5 - f.ox, ihi = f.area.x1 - 0.5 - f.ox;
+    const double rlo = f.area.y0 + 0.5 - f.oy, rhi = f.area.y1 - 0.5 - f.oy;
     for (int py = y0; py < y1; ++py) {
       const double r = Y(py) - f.oy;
-      const double ur = f.u0 + r * f.ra + f.rda * r * (r - 1) * 0.5, vr = f.v0 + r * f.rb + f.rdb * r * (r - 1) * 0.5;
+      const double ur = f.u0 + TexPoly(r, rlo, rhi, f.ra, f.rda), vr = f.v0 + TexPoly(r, rlo, rhi, f.rb, f.rdb);
       HdPx* d = dst + size_t(py) * w;
       for (int px = x0; px < x1; ++px) {
         const double i = X(px) - f.ox;
-        const double u = (ur + i * f.a + f.da * i * (i - 1) * 0.5) * kTexel;
-        const double v = (vr + i * f.b + f.db * i * (i - 1) * 0.5) * kTexel;
+        const double u = (ur + TexPoly(i, ilo, ihi, f.a, f.da)) * kTexel;
+        const double v = (vr + TexPoly(i, ilo, ihi, f.b, f.db)) * kTexel;
         const double fu = FlD(u), fv = FlD(v);
         const int tu = int(int64_t(fu) & 15), tv = int(int64_t(fv) & 15), tu1 = (tu + 1) & 15, tv1 = (tv + 1) & 15;
         const V au = Set1(float(u - fu));
@@ -411,7 +440,9 @@ struct HdRenderer::Canvas {
     Set(g.p[0], f.u0 + (xa - f.ox) * f.dux - f.oy * f.duy, f.duy, float(f.dux * sx),
         f.v0 + (xa - f.ox) * f.dvx - f.oy * f.dvy);
     Set(g.p[1], f.dvy, float(f.dvx * sx), f.decay, f.steps);
-    Set(g.p[2], L - float(f.shx), R + kBufExtra - float(f.shx), T - float(f.shy), B - float(f.shy));
+    float ul, ur, vt, vb;
+    Inside(f, ul, ur, vt, vb);
+    Set(g.p[2], ul, ur, vt, vb);
     Set(g.p[3], f.fade);
     Set(g.p[4], f.edge);
     return true;
@@ -437,6 +468,7 @@ struct HdRenderer::Canvas {
     Set(g.p[0], f.ox, f.oy, Wrap(f.u0 * kT, 16), Wrap(f.v0 * kT, 16));
     Set(g.p[1], f.a * kT, f.b * kT, f.da * kT, f.db * kT);
     Set(g.p[2], f.ra * kT, f.rb * kT, f.rda * kT, f.rdb * kT);
+    Set(g.p[3], f.area.x0 + 0.5 - f.ox, f.area.x1 - 0.5 - f.ox, f.area.y0 + 0.5 - f.oy, f.area.y1 - 0.5 - f.oy);
     return true;
   }
   bool Encode(const HdFill& f, HdGpuCmd& g) const {

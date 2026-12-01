@@ -79,6 +79,13 @@ float TableAt(uint table, float ph, float amp) {
   return (a + (b - a) * t) * amp;
 }
 
+// Layer 1.2's coordinates along a row or column (vlm2_hd.cpp TexPoly): the N501's quadratic over [lo, hi], straight
+// on beyond.
+float TexPoly(float i, float lo, float hi, float a, float da) {
+  const float c = clamp(i, lo, hi);
+  return a * c + da * c * (c - 1) * 0.5 + (a + da * (c - 0.5)) * (i - c);
+}
+
 [numthreads(16, 16, 1)]
 void main(uint3 g : SV_GroupID, uint3 lt : SV_GroupThreadID) {
   const uint tile = g.y * size.z + g.x;
@@ -109,10 +116,11 @@ void main(uint3 g : SV_GroupID, uint3 lt : SV_GroupThreadID) {
       // copy: p0 = dx, dy, k; p1 = colour
       d = Put(Mix(c.p[1], Sample(x + c.p[0].x, y + c.p[0].y, true), c.p[0].z));
     } else if (kind == 3) {
-      // texture: p0 = ox, oy, u0, v0 (texels); p1 = a, b, da, db; p2 = ra, rb, rda, rdb (texels)
+      // texture: p0 = ox, oy, u0, v0 (texels); p1 = a, b, da, db; p2 = ra, rb, rda, rdb (texels); p3 = the N501's
+      // own pixels in i (lo, hi) and r (lo, hi) - beyond them straight on (TexPoly)
       const float r = y - c.p[0].y, i = x - c.p[0].x;
-      const float u = (c.p[0].z + r * c.p[2].x + c.p[2].z * r * (r - 1) * 0.5) + i * c.p[1].x + c.p[1].z * i * (i - 1) * 0.5;
-      const float v = (c.p[0].w + r * c.p[2].y + c.p[2].w * r * (r - 1) * 0.5) + i * c.p[1].y + c.p[1].w * i * (i - 1) * 0.5;
+      const float u = (c.p[0].z + TexPoly(r, c.p[3].z, c.p[3].w, c.p[2].x, c.p[2].z)) + TexPoly(i, c.p[3].x, c.p[3].y, c.p[1].x, c.p[1].z);
+      const float v = (c.p[0].w + TexPoly(r, c.p[3].z, c.p[3].w, c.p[2].y, c.p[2].w)) + TexPoly(i, c.p[3].x, c.p[3].y, c.p[1].y, c.p[1].w);
       const float fu = floor(u), fv = floor(v);
       const uint tu = uint(int(fu)) & 15, tv = uint(int(fv)) & 15, tu1 = (tu + 1) & 15, tv1 = (tv + 1) & 15;
       const uint base = c.h.w * 256;
