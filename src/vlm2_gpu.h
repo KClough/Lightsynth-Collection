@@ -29,6 +29,7 @@ struct HdGpuCmd {
   uint32_t h[4];
   float p[7][4];
 };
+static_assert(sizeof(HdGpuCmd) == 128, "vlm2_replay.comp.hlsl CmdAt reads 128 bytes a command");
 
 // The replay's uniforms (the shader's cbuffer, in float4s).
 struct HdGpuFrame {

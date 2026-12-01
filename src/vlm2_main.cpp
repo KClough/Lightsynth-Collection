@@ -259,6 +259,34 @@ int main(int argc, char** argv) {
     return 0;
   }
 
+  // A crash: where, into the log (module + offset; then the stack's words that point into code)
+  SetUnhandledExceptionFilter([](EXCEPTION_POINTERS* ep) -> LONG {
+    auto where = [](uintptr_t a) {
+      HMODULE m = nullptr;
+      char name[MAX_PATH] = "?";
+      if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                             reinterpret_cast<LPCSTR>(a), &m)) {
+        GetModuleFileNameA(m, name, MAX_PATH);
+        const char* s = strrchr(name, '\\');
+        fprintf(stderr, "  %s+0x%llx\n", s ? s + 1 : name, (unsigned long long)(a - uintptr_t(m)));
+        return true;
+      }
+      return false;
+    };
+    fprintf(stderr, "vlm2: crashed, exception 0x%08lx at\n", ep->ExceptionRecord->ExceptionCode);
+    where(uintptr_t(ep->ExceptionRecord->ExceptionAddress));
+    fprintf(stderr, "vlm2: the stack:\n");
+    const auto* sp = reinterpret_cast<const uintptr_t*>(ep->ContextRecord->Rsp);
+    for (int i = 0, n = 0; i < 2048 && n < 24; ++i) {
+      MEMORY_BASIC_INFORMATION mi;
+      if (!VirtualQuery(reinterpret_cast<const void*>(sp[i]), &mi, sizeof mi) || !(mi.Protect & 0xF0)) continue;
+      if (where(sp[i])) ++n;  // (executable pages only: return addresses, mostly)
+    }
+    return EXCEPTION_CONTINUE_SEARCH;
+  });
+  // SDL's own messages (the GPU's errors among them) into our stderr - the log, from the launcher
+  SDL_SetLogOutputFunction(
+      [](void*, int, SDL_LogPriority, const char* m) { fprintf(stderr, "SDL: %s\n", m); }, nullptr);
   if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) return 1;
   const fs::path udir = userdata.empty() ? ExeDir() / "userdata" : fs::absolute(fs::u8path(userdata));
   fs::create_directories(udir);
@@ -560,6 +588,7 @@ int main(int argc, char** argv) {
     SDL_RenderPresent(ren);
   }
   if (hd_tex) SDL_DestroyTexture(hd_tex);
+  hd.DropGpu();  // (the renderer's device: still there - after it, ~HdGpu waited on a destroyed device and crashed)
   SDL_DestroyTexture(tex);
   SDL_DestroyRenderer(ren);
   SDL_DestroyWindow(win);

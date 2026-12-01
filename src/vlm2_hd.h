@@ -135,6 +135,8 @@ class HdRenderer {
   // shaders - the CPU draws on. Either way the same commands, the same maths.
   bool UseGpu(SDL_GPUDevice* dev);
   bool OnGpu() const { return gpu_ != nullptr; }
+  // Lets go of the GPU (its buffers and pipelines) - before a shared device goes (vlm2.exe: before the renderer).
+  void DropGpu();
   // On the GPU: the picture shown (the preview or the newest frame) as an RGBA8 texture (sampler usage); the same
   // texture until the size changes.
   SDL_GPUTexture* GpuPicture();

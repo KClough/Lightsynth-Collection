@@ -557,6 +557,8 @@ void HdRenderer::Configure(int w, int h, double aspect) {
 HdRenderer::HdRenderer() = default;
 HdRenderer::~HdRenderer() = default;
 
+void HdRenderer::DropGpu() { gpu_.reset(); }
+
 bool HdRenderer::UseGpu(SDL_GPUDevice* dev) {
   std::unique_ptr<HdGpu> g(HdGpu::Create(dev));
   if (!g) {

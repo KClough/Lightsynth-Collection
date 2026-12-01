@@ -1,17 +1,30 @@
 // VLM-2's HD replay (src/vlm2_gpu.h): one thread per canvas pixel, one group per 16 x 16 tile. The thread starts
 // from what the target holds at its pixel, runs its tile's commands in order (each one that reaches the pixel) and
 // stores once. A line-by-line port of HdRenderer's Canvas::Draw (src/vlm2_hd.cpp); keep the two alike.
+// Storage buffers are ByteAddressBuffers: SDL's D3D12 backend makes every storage-buffer view RAW (stride 0), and a
+// StructuredBuffer read through a raw view is undefined - NVIDIA computes the address itself, other drivers (AMD)
+// take the stride from the view and read element 0 everywhere (a black picture).
 struct Cmd {
   uint4 h;       // kind, x0 | x1 << 16, y0 | y1 << 16, index
   float4 p[7];
 };
-StructuredBuffer<uint2> Src : register(t0, space0);    // the previous frame (half floats, Unpack)
-StructuredBuffer<Cmd> Cmds : register(t1, space0);
-StructuredBuffer<float4> Texels : register(t2, space0);
-StructuredBuffer<float> Tables : register(t3, space0);
-StructuredBuffer<uint> TileOff : register(t4, space0);
-StructuredBuffer<uint> TileList : register(t5, space0);
-RWStructuredBuffer<uint2> Dst : register(u0, space1);
+ByteAddressBuffer Src : register(t0, space0);       // the previous frame (half floats, Unpack): 8 bytes a pixel
+ByteAddressBuffer Cmds : register(t1, space0);      // Cmd: 128 bytes (HdGpuCmd)
+ByteAddressBuffer Texels : register(t2, space0);    // float4
+ByteAddressBuffer Tables : register(t3, space0);    // float
+ByteAddressBuffer TileOff : register(t4, space0);   // uint
+ByteAddressBuffer TileList : register(t5, space0);  // uint
+RWByteAddressBuffer Dst : register(u0, space1);     // as Src
+
+uint2 SrcAt(uint i) { return Src.Load2(i * 8); }
+float4 TexelAt(uint i) { return asfloat(Texels.Load4(i * 16)); }
+Cmd CmdAt(uint i) {
+  Cmd c;
+  const uint a = i * 128;
+  c.h = Cmds.Load4(a);
+  [unroll] for (uint j = 0; j < 7; ++j) c.p[j] = asfloat(Cmds.Load4(a + 16 + j * 16));
+  return c;
+}
 cbuffer Frame : register(b0, space2) {
   float4 geo;    // L T sx sy
   float4 geo2;   // isx isy own_x own_y
@@ -36,8 +49,8 @@ float4 Put(float4 v) {
 
 float4 At(int x, int y, bool blk) {
   const int w = int(size.x), h = int(size.y);
-  if (!blk) return Unpack(Src[clamp(y, 0, h - 1) * w + clamp(x, 0, w - 1)]);
-  return x >= 0 && y >= 0 && x < w && y < h ? Unpack(Src[y * w + x]) : black;
+  if (!blk) return Unpack(SrcAt(clamp(y, 0, h - 1) * w + clamp(x, 0, w - 1)));
+  return x >= 0 && y >= 0 && x < w && y < h ? Unpack(SrcAt(y * w + x)) : black;
 }
 
 // The previous frame at canvas pixel coordinates, bilinear; beyond the canvas black (blk) or its edge continued.
@@ -75,7 +88,8 @@ float TableAt(uint table, float ph, float amp) {
   const float fl = floor(ph);
   const uint i = uint(int(fl)) & 63;
   const float t = ph - fl;
-  const float a = Tables[table * 64 + i], b = Tables[table * 64 + ((i + 1) & 63)];
+  const uint row = table * 64;
+  const float a = asfloat(Tables.Load((row + i) * 4)), b = asfloat(Tables.Load((row + ((i + 1) & 63)) * 4));
   return (a + (b - a) * t) * amp;
 }
 
@@ -92,11 +106,11 @@ void main(uint3 g : SV_GroupID, uint3 lt : SV_GroupThreadID) {
   const uint px = g.x * 16 + lt.x, py = g.y * 16 + lt.y;
   const bool inside = px < size.x && py < size.y;
   const uint at = py * size.x + px;
-  float4 d = inside ? Unpack(Dst[at]) : float4(0, 0, 0, 0);
+  float4 d = inside ? Unpack(Dst.Load2(at * 8)) : float4(0, 0, 0, 0);
   const float x = geo.x + (float(px) + 0.5) * geo.z, y = geo.y + (float(py) + 0.5) * geo.w;
-  const uint k0 = TileOff[tile], k1 = TileOff[tile + 1];
+  const uint k0 = TileOff.Load(tile * 4), k1 = TileOff.Load((tile + 1) * 4);
   for (uint k = k0; k < k1; ++k) {
-    const Cmd c = Cmds[TileList[k]];
+    const Cmd c = CmdAt(TileList.Load(k * 4));
     if (px < (c.h.y & 0xFFFF) || px >= (c.h.y >> 16) || py < (c.h.z & 0xFFFF) || py >= (c.h.z >> 16)) continue;
     const uint kind = c.h.x;
     if (kind == 0) {
@@ -125,8 +139,8 @@ void main(uint3 g : SV_GroupID, uint3 lt : SV_GroupThreadID) {
       const uint tu = uint(int(fu)) & 15, tv = uint(int(fv)) & 15, tu1 = (tu + 1) & 15, tv1 = (tv + 1) & 15;
       const uint base = c.h.w * 256;
       const float au = u - fu;
-      const float4 t = Mix(Mix(Texels[base + tv * 16 + tu], Texels[base + tv * 16 + tu1], au),
-                           Mix(Texels[base + tv1 * 16 + tu], Texels[base + tv1 * 16 + tu1], au), v - fv);
+      const float4 t = Mix(Mix(TexelAt(base + tv * 16 + tu), TexelAt(base + tv * 16 + tu1), au),
+                           Mix(TexelAt(base + tv1 * 16 + tu), TexelAt(base + tv1 * 16 + tu1), au), v - fv);
       d = Put(Mix(d, t, t.w));
     } else if (kind == 4) {
       d = Put(c.p[0]);
@@ -163,5 +177,5 @@ void main(uint3 g : SV_GroupID, uint3 lt : SV_GroupThreadID) {
       if (v > 0) d = Put(Mix(c.p[1], d, 1 - c.p[0].w * v));
     }
   }
-  if (inside) Dst[at] = Pack(d);
+  if (inside) Dst.Store2(at * 8, Pack(d));
 }

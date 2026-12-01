@@ -468,7 +468,10 @@ Edit / Write tools: Python edit scripts in shell heredocs have turned "\n" in C+
   and each command still rounds as the CPU's. Canvases = storage buffers of four half floats a pixel (uint2,
   f16tof32 / f32tof16; RGBA storage textures aren't read-write everywhere): 0-2 frames, 3 the preview. The maths
   runs in floats, only the stores are half: the N501 frames (multiples of 64 within +-16320) are exact in half, the
-  previews (not rounded, never fed back) lose up to an eighth of a step. 4K: 4 x 66 MB. Shaders IEEE-strict (-Gis):
+  previews (not rounded, never fed back) lose up to an eighth of a step. 4K: 4 x 66 MB. Storage buffers are
+  (RW)ByteAddressBuffers in the shaders: SDL's D3D12 backend makes every storage-buffer view RAW (stride 0), and a
+  StructuredBuffer through it is undefined - fine on NVIDIA, a black remaster reported elsewhere (1.1). vlm2.exe logs
+  SDL's messages and a crash's module + offsets (llvm-symbolizer --obj=build_prof\vlm2.exe --relative-address). Shaders IEEE-strict (-Gis):
   with dxc's fused multiply-adds effect 2 (layer copy) drifted from the CPU's by 1% of pixels a frame; without,
   identical.
   Checked (vlm2test --engine --gpu --hd=WxH[:aspect]: the CPU and GPU renderers on the same commands, every picture
