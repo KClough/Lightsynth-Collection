@@ -35,7 +35,11 @@ Not in the collection (yet):
   Plans below ("VLM-2: next").
 
 ## VLM-2: next (agreed 2026-12-01, in this order)
-1. GPU renderer for the HD picture (the CPU one keeps ~5 of 16 threads busy at 1280 x 720 / 60; a Steam Deck has
+1. DONE 2026-12-01 (src/vlm2_gpu; CLAUDE.md "The HD replay on the GPU"): one compute dispatch a replay, all 152
+   effects checked against the CPU renderer, ~15x faster; the 1080-row cap lifted on the GPU (2160); half-float
+   canvases (frames exact). Left for later (the owner: not needed yet): 120 a second; a Steam Deck test (expected
+   fine). The plan as agreed:
+   GPU renderer for the HD picture (the CPU one keeps ~5 of 16 threads busy at 1280 x 720 / 60; a Steam Deck has
    8 slower ones; 4K is capped at 1080 rows now).
    - Keep on the CPU: the exact 176 x 120 renderer (all the state, 0.5 ms), controller, beat, feed, and the HdList
      the routines note; the preview maths (Between: interpolation, MatPow, the step / hold rule) - it's per

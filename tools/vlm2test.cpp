@@ -846,8 +846,11 @@ static void SaveRgbBmp(const fs::path& path, const uint8_t* rgb, int w, int h) {
     }
   if (FILE* fp = _wfopen(path.c_str(), L"wb")) { fwrite(f.data(), 1, f.size(), fp); fclose(fp); }
 }
+// --gpu (with --hd): the HD pictures drawn by the GPU too (src/vlm2_gpu), each compared with the CPU's - mean and
+// largest difference in pixel-register units (64 = one step of 8 bits) and the share of pixels a step or more apart
+// (VLM2_GPU_LOG=1: every picture). VLM2_GPU_TIME=1: the GPU alone, timed (each field waits for the GPU).
 static int EngineTest(const fs::path& firmware, const fs::path& music, int effect, double seconds, int every,
-                      const fs::path& out, int hd_w, int hd_h, double hd_aspect) {
+                      const fs::path& out, int hd_w, int hd_h, double hd_aspect, bool use_gpu) {
   std::vector<int16_t> pcm;
   if (!LoadMusic48k(music, pcm)) { fprintf(stderr, "vlm2test: can't decode %s\n", music.u8string().c_str()); return 1; }
   vlm2::Engine eng;
@@ -858,11 +861,24 @@ static int EngineTest(const fs::path& firmware, const fs::path& music, int effec
   std::vector<uint8_t> hd_rgba, hd_rgb;
   double hd_ms = 0;
   size_t hd_cmds = 0;
+  vlm2::HdRenderer gpu;
+  const bool gpu_time = use_gpu && getenv("VLM2_GPU_TIME");
+  if (use_gpu && hd_w > 0) {
+    if (gpu_time ? !hd.UseGpu(nullptr) : !gpu.UseGpu(nullptr)) return 1;
+  }
+  double cmp_mean = 0, cmp_max = 0, cmp_off = 0;
+  int cmp_n = 0, cmp_worst_field = -1;
+  std::vector<vlm2::HdPx> fa, fb;
   if (hd_w > 0) {
     hd.Configure(hd_w, hd_h, hd_aspect);
     if (getenv("VLM2_SHARP")) hd.SetDiffuse(false);
     const char* steps = getenv("VLM2_HD_STEPS");
     eng.SetHd(&hd, steps ? atoi(steps) : 1);
+    if (use_gpu && !gpu_time) {
+      gpu.Configure(hd_w, hd_h, hd_aspect);
+      if (getenv("VLM2_SHARP")) gpu.SetDiffuse(false);
+      eng.SetHdMirror(&gpu);
+    }
     hd_rgba.resize(size_t(hd.Width()) * hd.Height() * 4);
     hd_rgb.resize(size_t(hd.Width()) * hd.Height() * 3);
   }
@@ -879,7 +895,42 @@ static int EngineTest(const fs::path& firmware, const fs::path& music, int effec
     LARGE_INTEGER q0, q1, qf;
     QueryPerformanceCounter(&q0);
     const bool job = eng.Field();
+    if (gpu_time && eng.HdFresh()) hd.Finish();
     QueryPerformanceCounter(&q1);
+    if (use_gpu && !gpu_time && eng.HdFresh()) {
+      hd.Floats(fa);
+      gpu.Floats(fb);
+      double sum = 0, mx = 0;
+      size_t off = 0;
+      for (size_t i = 0; i < fa.size() && i < fb.size(); ++i) {
+        double pm = 0;
+        for (int k = 0; k < 3; ++k) {
+          const double d = std::abs(double(fa[i].c[k]) - double(fb[i].c[k]));
+          sum += d;
+          pm = (std::max)(pm, d);
+        }
+        mx = (std::max)(mx, pm);
+        if (pm >= 64) ++off;
+      }
+      const double mean = sum / (3.0 * double(fa.size()));
+      cmp_mean += mean;
+      if (mx > cmp_max) { cmp_max = mx; cmp_worst_field = f; }
+      cmp_off += double(off) / double(fa.size());
+      ++cmp_n;
+      // VLM2_GPU_DIFF=F:<bmp>: where field F's pictures differ (white = 4 steps or more)
+      if (const char* dm = getenv("VLM2_GPU_DIFF"); dm && atoi(dm) == f && strchr(dm, ':')) {
+        const int w = hd.Width(), h = hd.Height();
+        std::vector<uint8_t> img(size_t(w) * h * 3);
+        for (size_t i = 0; i < size_t(w) * h; ++i) {
+          double pm = 0;
+          for (int k = 0; k < 3; ++k) pm = (std::max)(pm, double(std::abs(fa[i].c[k] - fb[i].c[k])));
+          img[i * 3] = img[i * 3 + 1] = img[i * 3 + 2] = uint8_t((std::min)(255.0, pm * 255.0 / 256.0));
+        }
+        SaveRgbBmp(fs::u8path(strchr(dm, ':') + 1), img.data(), w, h);
+      }
+      if (getenv("VLM2_GPU_LOG"))
+        printf("gpu field %d: mean %.3f max %.0f off %.4f%%\n", f, mean, mx, 100.0 * double(off) / double(fa.size()));
+    }
     QueryPerformanceFrequency(&qf);
     hd_ms += double(q1.QuadPart - q0.QuadPart) * 1000.0 / double(qf.QuadPart);
     // VLM2_CLIP=a:b - every HD frame of fields a .. b-1 (clip_<field>.bmp)
@@ -945,6 +996,9 @@ static int EngineTest(const fs::path& firmware, const fs::path& music, int effec
       printf("\n");
     }
   }
+  if (cmp_n)
+    printf("gpu: %d pictures, mean |diff| %.3f, max %.0f (field %d), pixels a step or more apart %.4f%%\n", cmp_n,
+           cmp_mean / cmp_n, cmp_max, cmp_worst_field, 100.0 * cmp_off / cmp_n);
   if (made) printf("engine: %.2f ms a frame (job%s), %.1f HD commands a frame\n", hd_ms / made,
                    hd_w > 0 ? " + HD" : "", double(hd_cmds) / made);
   printf("engine: %d frames of effect %d in %lu ms, last frame mean level %.1f\n", made, eng.Effect(),
@@ -971,7 +1025,7 @@ static int DiffState(const fs::path& vst, const vlm2::Firmware& fw, const vlm2::
 
 int main(int argc, char** argv) {
   std::string diff, firmware, pairs, records, chain, out, mpe3, vbeat, feed, music, native, v;
-  bool list = false, engine = false;
+  bool list = false, engine = false, use_gpu = false;
   int effect = 0, every = 20, hd_w = 0, hd_h = 0;
   double hd_aspect = 4.0 / 3.0;
   double seconds = 10;
@@ -990,6 +1044,7 @@ int main(int argc, char** argv) {
     else if (Arg(argv[i], "--native", v)) native = v;
     else if (Arg(argv[i], "--music", v)) music = v;
     else if (Arg(argv[i], "--engine", v)) engine = true;
+    else if (Arg(argv[i], "--gpu", v)) use_gpu = true;
     else if (Arg(argv[i], "--hd", v)) {  // --hd=WxH[:aspect]
       sscanf(v.c_str(), "%dx%d", &hd_w, &hd_h);
       if (const size_t c = v.find(':'); c != std::string::npos) hd_aspect = atof(v.c_str() + c + 1);
@@ -1001,7 +1056,7 @@ int main(int argc, char** argv) {
     else { fprintf(stderr, "vlm2test: unknown option %s\n", argv[i]); return 2; }
   }
   if (engine) return EngineTest(fs::u8path(firmware), fs::u8path(music), effect, seconds, every,
-                                out.empty() ? fs::path() : fs::u8path(out), hd_w, hd_h, hd_aspect);
+                                out.empty() ? fs::path() : fs::u8path(out), hd_w, hd_h, hd_aspect, use_gpu);
   if (!pairs.empty()) return Pairs(fs::u8path(pairs));
   if (!vbeat.empty()) return Vbeat(fs::u8path(vbeat));
   if (!native.empty()) return Native(fs::u8path(native));

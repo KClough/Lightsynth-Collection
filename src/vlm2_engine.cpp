@@ -83,8 +83,12 @@ bool Engine::Field() {
   if (field_ % 3) {
     // between frames: the HD preview two thirds of the way, then the frame itself
     if (hd_ && hd_steps_ > 1 && !list_.cmds.empty()) {
-      if (++phase_ == 1) hd_->Preview(prev_list_, list_, 2.0 / 3);
-      else hd_->Render(list_);
+      for (HdRenderer* r : {hd_, mirror_}) {
+        if (!r) continue;
+        if (phase_ == 0) r->Preview(prev_list_, list_, 2.0 / 3);
+        else r->Render(list_);
+      }
+      ++phase_;
       hd_fresh_ = true;
     }
     return false;
@@ -124,8 +128,11 @@ bool Engine::Field() {
   ctx_.hd = nullptr;
   if (hd_) {
     phase_ = 0;
-    if (hd_steps_ > 1) hd_->Preview(prev_list_, list_, 1.0 / 3);  // the frame itself two fields on
-    else hd_->Render(list_);
+    for (HdRenderer* r : {hd_, mirror_}) {
+      if (!r) continue;
+      if (hd_steps_ > 1) r->Preview(prev_list_, list_, 1.0 / 3);  // the frame itself two fields on
+      else r->Render(list_);
+    }
     hd_fresh_ = true;
   }
   shown_ = dst;

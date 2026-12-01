@@ -5,8 +5,9 @@
 // (off / power / 30 s), X / B beat detection (off / RAQ 1 / RAQ 2), left stick = VLM-2's stick, H high resolution /
 // the N501's own pixels, D the N501's softening on / off, F 60 / 20 pictures a second, W widescreen (the picture
 // reaches out to the window's sides) / 4:3, F11 fullscreen, Esc / Back quit.
-// High resolution (src/vlm2_hd): the picture drawn at the window's size, up to --hd-max=<rows> (default 1080);
-// --hd=0 starts with the N501's 176 x 120. 60 a second (--fps=20 for the N501's 20): previews between its frames
+// High resolution (src/vlm2_hd): the picture drawn at the window's size, up to --hd-max=<rows> (default 2160 on the
+// GPU, 1080 on the CPU); --hd=0 starts with the N501's 176 x 120. Drawn on the GPU (src/vlm2_gpu, through SDL's GPU
+// renderer's device) when it can, else on the CPU; --hd-cpu = the CPU. 60 a second (--fps=20 for the N501's 20): previews between its frames
 // (HdRenderer::Preview); its frames themselves stay as they are.
 // Tests: --headless --frames=N --music=<file> --effect=E --shot=F:<bmp> (F = frame, 20 a second) [--hd=WxH: the
 // shots at that size].
@@ -84,8 +85,8 @@ const char* kAutoNames[] = {"AUTO OFF", "AUTO: THE MUSIC", "AUTO: EVERY 30 S"};
 int main(int argc, char** argv) {
   std::string firmware, music_file, v;
   bool headless = false;
-  int frames = -1, effect = -1, hd_max = 1080, hd_w = 0, hd_h = 0;
-  bool hd_on = true;
+  int frames = -1, effect = -1, hd_max = 0, hd_w = 0, hd_h = 0;
+  bool hd_on = true, hd_cpu = false;
   int hd_steps = 3;  // 3: 60 pictures a second, 1: the N501's 20
   bool wide = true;  // in HD the picture fills the window's width (the N501's 4:3 reaching out to its sides)
   std::map<int, std::string> shots;
@@ -96,6 +97,7 @@ int main(int argc, char** argv) {
     else if (Arg(argv[i], "--frames", v)) frames = atoi(v.c_str());
     else if (Arg(argv[i], "--effect", v)) effect = atoi(v.c_str());
     else if (Arg(argv[i], "--hd-max", v)) hd_max = std::max(120, atoi(v.c_str()));
+    else if (Arg(argv[i], "--hd-cpu", v)) hd_cpu = true;
     else if (Arg(argv[i], "--fps", v)) hd_steps = atoi(v.c_str()) == 20 ? 1 : 3;
     else if (Arg(argv[i], "--wide", v)) wide = v != "0";
     else if (Arg(argv[i], "--hd", v)) {
@@ -143,6 +145,7 @@ int main(int argc, char** argv) {
     if (frames < 0) frames = 200;
     std::vector<uint8_t> rgba;
     if (hd_w > 0 && hd_h > 0) {
+      if (!hd_cpu) hd.UseGpu(nullptr);
       hd.Configure(hd_w, hd_h);
       eng.SetHd(&hd, hd_steps);
       rgba.resize(size_t(hd_w) * hd_h * 4);
@@ -166,8 +169,22 @@ int main(int argc, char** argv) {
 
   if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) return 1;
   SDL_Window* win = SDL_CreateWindow("VLM-2", 1280, 720, SDL_WINDOW_RESIZABLE);
-  SDL_Renderer* ren = SDL_CreateRenderer(win, nullptr);
+  // SDL's GPU renderer (D3D12; DXIL shaders): its device draws the HD picture too, straight into a texture it shows
+  SDL_Renderer* ren = nullptr;
+  {
+    SDL_PropertiesID props = SDL_CreateProperties();
+    SDL_SetPointerProperty(props, SDL_PROP_RENDERER_CREATE_WINDOW_POINTER, win);
+    SDL_SetStringProperty(props, SDL_PROP_RENDERER_CREATE_NAME_STRING, "gpu");
+    SDL_SetBooleanProperty(props, SDL_PROP_RENDERER_CREATE_GPU_SHADERS_DXIL_BOOLEAN, true);
+    if (!hd_cpu) ren = SDL_CreateRendererWithProperties(props);
+    SDL_DestroyProperties(props);
+  }
+  if (!ren) ren = SDL_CreateRenderer(win, nullptr);
   SDL_SetRenderVSync(ren, 1);
+  if (SDL_GPUDevice* dev = hd_cpu ? nullptr : SDL_GetGPURendererDevice(ren)) hd.UseGpu(dev);
+  fprintf(stderr, "vlm2: renderer %s, HD picture on the %s\n", SDL_GetRendererName(ren), hd.OnGpu() ? "GPU" : "CPU");
+  if (!hd_max) hd_max = hd.OnGpu() ? 2160 : 1080;
+  SDL_GPUTexture* hd_gpu_tex = nullptr;  // what hd_tex wraps (GPU)
   SDL_Texture* tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_RGB24, SDL_TEXTUREACCESS_STREAMING, vlm2::kViewW,
                                        vlm2::kViewH);
   SDL_SetTextureScaleMode(tex, SDL_SCALEMODE_LINEAR);
@@ -191,8 +208,12 @@ int main(int argc, char** argv) {
       hd_aspect = aspect;
       hd.Configure(w, h, aspect);
       if (hd_tex) SDL_DestroyTexture(hd_tex);
-      hd_tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STREAMING, w, h);
-      SDL_SetTextureScaleMode(hd_tex, SDL_SCALEMODE_LINEAR);
+      hd_tex = nullptr;
+      hd_gpu_tex = nullptr;
+      if (!hd.OnGpu()) {
+        hd_tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STREAMING, w, h);
+        SDL_SetTextureScaleMode(hd_tex, SDL_SCALEMODE_LINEAR);
+      }
     }
     eng.SetHd(&hd, hd_steps);
   };
@@ -313,7 +334,23 @@ int main(int argc, char** argv) {
       next += field_ns;
     }
     if (eng.Effect() != last_effect) { last_effect = eng.Effect(); show_effect(); }
-    if (fresh_hd && hd_on && hd_tex) {
+    if (fresh_hd && hd_on && hd.OnGpu()) {
+      SDL_GPUTexture* t = hd.GpuPicture();
+      if (t && t != hd_gpu_tex) {  // a new size: wrap the GPU's texture for the renderer
+        if (hd_tex) SDL_DestroyTexture(hd_tex);
+        SDL_PropertiesID props = SDL_CreateProperties();
+        SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_FORMAT_NUMBER, SDL_PIXELFORMAT_RGBA32);
+        SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_ACCESS_NUMBER, SDL_TEXTUREACCESS_STATIC);
+        SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_WIDTH_NUMBER, hd.Width());
+        SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_HEIGHT_NUMBER, hd.Height());
+        SDL_SetPointerProperty(props, SDL_PROP_TEXTURE_CREATE_GPU_TEXTURE_POINTER, t);
+        hd_tex = SDL_CreateTextureWithProperties(ren, props);
+        SDL_DestroyProperties(props);
+        if (hd_tex) SDL_SetTextureScaleMode(hd_tex, SDL_SCALEMODE_LINEAR);
+        else fprintf(stderr, "vlm2: wrapping the GPU picture: %s\n", SDL_GetError());
+        hd_gpu_tex = t;
+      }
+    } else if (fresh_hd && hd_on && hd_tex) {
       void* px = nullptr;
       int pitch = 0;
       if (SDL_LockTexture(hd_tex, nullptr, &px, &pitch)) {

@@ -194,8 +194,9 @@ Edit / Write tools: Python edit scripts in shell heredocs have turned "\n" in C+
   Title::show_crop), eased 0.08 s, a wrap taken at once; the VLM stays centred. A new preset / effect = a burst
   (feed x2.5, zoom kick, ~0.25 s); a new symmetry flips the twist. Colour: FeedColours, every 4th pixel: the bright
   (> 0.25), saturated (> 0.3) pixels' mean hue vector, eased ~1 s; a rainbow moves it slowly; little colour = keep.
-- tools/build_shaders.py (dxc from the Windows SDK): rebuilding changes the bytes of untouched shaders with another
-  dxc - only commit the ones changed.
+- tools/build_shaders.py (dxc from the Windows SDK; *.frag.hlsl pixel shaders, *.comp.hlsl compute shaders built
+  IEEE-strict, -Gis): rebuilding changes the bytes of untouched shaders with another dxc - --only=<name>[,<name>]
+  rebuilds just those; only commit the ones changed.
 
 ## Virtual Light Machine (vlm.exe)
 - VirtualLightMachine.jag (mwenge's build, MD5 0c29604b...) = the Jaguar CD boot ROM: CD BIOS + CD player front end
@@ -375,7 +376,7 @@ Edit / Write tools: Python edit scripts in shell heredocs have turned "\n" in C+
   descriptor against the stored bank. Not yet verified exactly against vlm2rec (other start values, effect change).
 - build\vlm2.exe (src/vlm2_main.cpp, first cut): SDL window (1280 x 720), music.cpp loopback -> PullStereo 800
   frames at 48 kHz per 60 Hz field, a random effect at start. HD by default: the canvas = the picture's size on
-  screen (rows capped by --hd-max, default 1080), 60 a second (--fps=20), widescreen = the window's aspect (--wide=0);
+  screen (rows capped by --hd-max, default 2160 on the GPU, 1080 on the CPU), 60 a second (--fps=20), widescreen = the window's aspect (--wide=0);
   keys H HD / the N501's pixels, D softening, F 60 / 20, W widescreen / 4:3. A resize resamples the picture. Firmware: --firmware=, else nuon.zip / NUON.CD / any zip or .cd holding
   it (read straight from the zip, as downloaded from www.nuon-dome.com/n501firmware.html) next to the exe or in
   game\, or Private\VLM2\ up the tree; without one the window says what to get and where to put it. Icon / version:
@@ -419,7 +420,31 @@ Edit / Write tools: Python edit scripts in shell heredocs have turned "\n" in C+
   Tests: vlm2test --engine ... --hd=WxH[:aspect] (BMPs e<fx>_<frame>_hd.bmp beside the native ones; timing line),
   VLM2_HD_STEPS=3 (60 a second), VLM2_CLIP=a:b (every HD picture of fields a..b-1 -> clip_<field>.bmp),
   VLM2_HDLIST=1 (the last frame's commands), VLM2_HD_PROFILE=1 (ms per command kind, one thread), VLM2_HD_THREADS=n,
-  VLM2_SHARP=1 (no softening), VLM2_NO_LERP=1. Next: a GPU renderer (the CPU one keeps ~5 cores busy at 720p / 60).
+  VLM2_SHARP=1 (no softening), VLM2_NO_LERP=1.
+- The HD replay on the GPU (src/vlm2_gpu.*, src/shaders/vlm2_replay.comp.hlsl + vlm2_rgba.comp.hlsl): SDL's GPU API,
+  DXIL compute (D3D12; vkd3d under Proton). vlm2.exe makes SDL's "gpu" renderer and shares its device
+  (HdRenderer::UseGpu); the picture goes to an RGBA8 texture the renderer shows as an SDL_Texture (wrapped with
+  SDL_PROP_TEXTURE_CREATE_GPU_TEXTURE_POINTER - no read back). No device / shaders: the CPU renderer, as before
+  (--hd-cpu forces it). Everything above the per-pixel work stays on the CPU (commands, previews, Between); per
+  replay the CPU encodes each command as the shader takes it (Canvas::Encode: Draw's pixel ranges and numbers; keep
+  Draw, Encode and the shader alike) and bins them per 16 x 16 tile (up to ~770 commands a frame, mostly small
+  lines). One dispatch: a thread per canvas pixel starts from the target's value, runs its tile's commands in order
+  and stores once - commands read the previous frame anywhere but the target only at their own pixel, so no hazards
+  and each command still rounds as the CPU's. Canvases = storage buffers of four half floats a pixel (uint2,
+  f16tof32 / f32tof16; RGBA storage textures aren't read-write everywhere): 0-2 frames, 3 the preview. The maths
+  runs in floats, only the stores are half: the N501 frames (multiples of 64 within +-16320) are exact in half, the
+  previews (not rounded, never fed back) lose up to an eighth of a step. 4K: 4 x 66 MB. Shaders IEEE-strict (-Gis):
+  with dxc's fused multiply-adds effect 2 (layer copy) drifted from the CPU's by 1% of pixels a frame; without,
+  identical.
+  Checked (vlm2test --engine --gpu --hd=WxH[:aspect]: the CPU and GPU renderers on the same commands, every picture
+  compared; logs\gpusweep.sh <steps> <size> <out>): all 152 effects at 20, 60 and widescreen. At 20 a second 136 of
+  152 never a pixel more than one 8-bit step off (mean |diff| <= 0.003 register units; a step = 64) - the same with
+  float4 and half canvases, sweep for sweep; the rest are the effects that amplify any difference (negative decay /
+  kaleidoscopes: 8, 48, 92-101, 125, 147, 148; mean <= 0.15, < 0.5% of pixels) and lone pixels (16, 74, 130 - the
+  feedback's inside edge). At 60 the half previews add up to an eighth of a step (worst 65-72, means < 1).
+  VLM2_GPU_LOG=1 (per picture), VLM2_GPU_DIFF=F:<bmp> (where field F differs), VLM2_GPU_TIME=1 (GPU alone, waits
+  each picture). 1440 x 1080 at 60: 0.9-1.3 ms per N501 frame (three pictures) against 7-19 ms on 16 CPU threads;
+  3840 x 2160: 2 ms. Not yet on a Steam Deck. Later: 120 a second (Preview takes any t).
 
 ## The 8-bit light synths (psychedelia.exe / colourspace.exe)
 - src/synth8_main.cpp: one program, the title from its file name (one object library synth8, two targets with

@@ -1,6 +1,8 @@
 // VLM-2 native at any resolution - see vlm2_hd.h.
 #include "vlm2_hd.h"
 
+#include "vlm2_gpu.h"
+
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -8,6 +10,7 @@
 #include <cstdio>
 #include <emmintrin.h>
 #include <cstdlib>
+#include <cstring>
 
 namespace vlm2 {
 
@@ -112,6 +115,33 @@ inline void PutQ(HdPx& d, V v, bool round) {
   _mm_storeu_ps(d.c, _mm_min_ps(_mm_max_ps(v, lo), hi));
 }
 }  // namespace
+
+// A line as the N501 places it: the top end first, its colour the base; the colour's position along the longer axis
+// from the bottom end (Canvas::Draw and Encode).
+struct LineGeom {
+  double x0, y0, x1, y1, pen, ox, fx, fy, k;
+  HdPx base, delta;
+};
+LineGeom LineSetup(const HdLine& l) {
+  LineGeom f;
+  const bool sw = l.by < l.ay;
+  f.x0 = sw ? l.bx : l.ax; f.y0 = sw ? l.by : l.ay; f.x1 = sw ? l.ax : l.bx; f.y1 = sw ? l.ay : l.by;
+  f.pen = l.pen;
+  f.k = l.k;
+  const HdPx &b = sw ? l.cb : l.ca, &e = sw ? l.ca : l.cb;
+  f.base = b;
+  for (int k = 0; k < 3; ++k) f.delta.c[k] = e.c[k] - b.c[k];
+  f.delta.pad = e.pad - b.pad;
+  double sdy = f.y1 - f.y0, sdx = f.x1 - f.x0;
+  if (sdy < 1.0 / 256) sdy = 1.0 / 256;
+  if (std::abs(sdx) < 1.0 / 256) sdx = 1.0 / 256;
+  const bool across = !(sdy > std::abs(sdx));
+  const double span = std::floor(across ? std::abs(sdx) : sdy) + 1 + 2 * f.pen;
+  f.ox = sdx < 0 ? -f.pen : f.pen;
+  f.fx = across ? 1 / span : 0;
+  f.fy = across ? 0 : 1 / span;
+  return f;
+}
 
 struct HdRenderer::Canvas {
   int w, h, r0, r1;                  // size; the rows this band draws
@@ -295,25 +325,8 @@ struct HdRenderer::Canvas {
   }
 
   void Draw(const HdLine& l) const {
-    // as the N501 places it: the top end first, its colour the base
-    struct {
-      double x0, y0, x1, y1, pen, ox, fx, fy, k;
-    } f;
-    const bool sw = l.by < l.ay;
-    f.x0 = sw ? l.bx : l.ax; f.y0 = sw ? l.by : l.ay; f.x1 = sw ? l.ax : l.bx; f.y1 = sw ? l.ay : l.by;
-    f.pen = l.pen;
-    f.k = l.k;
-    const V base = Ld(sw ? l.cb : l.ca), delta = _mm_sub_ps(Ld(sw ? l.ca : l.cb), base);
-    {  // the colour's position: along the longer axis from the bottom end
-      double sdy = f.y1 - f.y0, sdx = f.x1 - f.x0;
-      if (sdy < 1.0 / 256) sdy = 1.0 / 256;
-      if (std::abs(sdx) < 1.0 / 256) sdx = 1.0 / 256;
-      const bool across = !(sdy > std::abs(sdx));
-      const double span = std::floor(across ? std::abs(sdx) : sdy) + 1 + 2 * f.pen;
-      f.ox = sdx < 0 ? -f.pen : f.pen;
-      f.fx = across ? 1 / span : 0;
-      f.fy = across ? 0 : 1 / span;
-    }
+    const LineGeom f = LineSetup(l);
+    const V base = Ld(f.base), delta = Ld(f.delta);
     int x0, x1, y0, y1;
     Cols(std::min(f.x0, f.x1) - f.pen, std::max(f.x0, f.x1) + f.pen, x0, x1);
     Rows(std::min(f.y0, f.y1) - f.pen, std::max(f.y0, f.y1) + f.pen, y0, y1);
@@ -368,6 +381,94 @@ struct HdRenderer::Canvas {
       }
     }
   }
+
+  // ---- each command as the GPU's shader takes it (vlm2_gpu.h, src/shaders/vlm2_replay.comp.hlsl): the same pixel
+  // ranges and numbers as Draw above; false = it draws nothing
+  static void Set(float* p, double a, double b = 0, double c = 0, double d = 0) {
+    p[0] = float(a); p[1] = float(b); p[2] = float(c); p[3] = float(d);
+  }
+  static void Set(float* p, const HdPx& c) { memcpy(p, &c, sizeof c); }
+  static double Wrap(double v, double period) { return v - period * std::floor(v / period); }
+  bool Range(HdGpuCmd& g, int kind, int x0, int x1, int y0, int y1) const {
+    if (x0 >= x1 || y0 >= y1) return false;
+    g.h[0] = uint32_t(kind);
+    g.h[1] = uint32_t(x0) | uint32_t(x1) << 16;
+    g.h[2] = uint32_t(y0) | uint32_t(y1) << 16;
+    g.h[3] = 0;
+    return true;
+  }
+  bool AreaRange(HdGpuCmd& g, int kind, const HdArea& area) const {
+    const HdArea a = Fit(area);
+    int x0, x1, y0, y1;
+    Cols(a.x0, a.x1, x0, x1);
+    Rows(a.y0, a.y1, y0, y1);
+    return Range(g, kind, x0, x1, y0, y1);
+  }
+  bool Encode(const HdFeedback& f, HdGpuCmd& g) const {
+    if (!AreaRange(g, 0, f.area)) return false;
+    const double xa = X(int(g.h[1] & 0xFFFF));
+    // u at the area's first column, row y = p0.x + y p0.y; then p0.z a pixel across (v: p0.w, p1.x, p1.y)
+    Set(g.p[0], f.u0 + (xa - f.ox) * f.dux - f.oy * f.duy, f.duy, float(f.dux * sx),
+        f.v0 + (xa - f.ox) * f.dvx - f.oy * f.dvy);
+    Set(g.p[1], f.dvy, float(f.dvx * sx), f.decay, f.steps);
+    Set(g.p[2], L - float(f.shx), R + kBufExtra - float(f.shx), T - float(f.shy), B - float(f.shy));
+    Set(g.p[3], f.fade);
+    Set(g.p[4], f.edge);
+    return true;
+  }
+  bool Encode(const HdWarp& f, HdGpuCmd& g) const {
+    if (!AreaRange(g, 1, f.area)) return false;
+    g.h[3] = f.table;
+    Set(g.p[0], Wrap(f.p0, 64), f.dp, Wrap(f.q0, 64), f.dq);
+    Set(g.p[1], f.colour.c[0], f.colour.c[1], f.colour.c[2], f.k);
+    Set(g.p[2], f.amp, f.steps);
+    return true;
+  }
+  bool Encode(const HdCopy& f, HdGpuCmd& g) const {
+    if (!AreaRange(g, 2, f.area)) return false;
+    Set(g.p[0], f.dx, f.dy, f.k);
+    Set(g.p[1], f.colour);
+    return true;
+  }
+  bool Encode(const HdTexture& f, HdGpuCmd& g) const {
+    if (!AreaRange(g, 3, f.area)) return false;
+    g.h[3] = f.tex;
+    constexpr double kT = 1.0 / 65536;  // texels
+    Set(g.p[0], f.ox, f.oy, Wrap(f.u0 * kT, 16), Wrap(f.v0 * kT, 16));
+    Set(g.p[1], f.a * kT, f.b * kT, f.da * kT, f.db * kT);
+    Set(g.p[2], f.ra * kT, f.rb * kT, f.rda * kT, f.rdb * kT);
+    return true;
+  }
+  bool Encode(const HdFill& f, HdGpuCmd& g) const {
+    if (!AreaRange(g, 4, f.area)) return false;
+    Set(g.p[0], f.colour);
+    return true;
+  }
+  bool Encode(const HdLine& l, HdGpuCmd& g) const {
+    const LineGeom f = LineSetup(l);
+    int x0, x1, y0, y1;
+    Cols(std::min(f.x0, f.x1) - f.pen, std::max(f.x0, f.x1) + f.pen, x0, x1);
+    Rows(std::min(f.y0, f.y1) - f.pen, std::max(f.y0, f.y1) + f.pen, y0, y1);
+    if (!Range(g, 5, x0, x1, y0, y1)) return false;
+    const double dx = f.x1 - f.x0, dy = f.y1 - f.y0, len2 = dx * dx + dy * dy;
+    Set(g.p[0], f.x0, f.y0, f.x1, f.y1);
+    Set(g.p[1], f.pen, f.ox, f.fx, f.fy);
+    Set(g.p[2], f.k, len2 > 1e-12 ? 1.0 / len2 : 0, len2 > 1e-12 ? 1.0 / std::sqrt(len2) : 0, f.pen * f.pen);
+    Set(g.p[3], f.base);
+    Set(g.p[4], f.delta);
+    return true;
+  }
+  bool Encode(const HdDisc& f, HdGpuCmd& g) const {
+    if (f.rr <= 0) return false;
+    const double r = std::sqrt(f.rr), cy = f.cy - 1;
+    int x0, x1, y0, y1;
+    Cols(f.cx - r, f.cx + r, x0, x1);
+    Rows(cy - r, cy + r, y0, y1);
+    if (!Range(g, 6, x0, x1, y0, y1)) return false;
+    Set(g.p[0], f.cx, cy, f.rr, f.kk);
+    Set(g.p[1], f.colour);
+    return true;
+  }
 };
 
 void HdRenderer::Configure(int w, int h, double aspect) {
@@ -375,7 +476,9 @@ void HdRenderer::Configure(int w, int h, double aspect) {
   h = std::max(h, 16);
   aspect = std::clamp(aspect, 4.0 / 3.0, 4.0);
   if (w == w_ && h == h_ && aspect == aspect_) return;
-  const std::vector<HdPx> old = viewing_ ? view_ : fb_[shown_];
+  std::vector<HdPx> old;
+  if (gpu_) gpu_->Download(viewing_ ? 3 : shown_, old);
+  else old = viewing_ ? view_ : fb_[shown_];
   const int ow = w_, oh = h_;
   const float ol = left_, oright = right_;
   w_ = w;
@@ -407,22 +510,94 @@ void HdRenderer::Configure(int w, int h, double aspect) {
       }
     });
   }
-  for (auto& f : fb_) f = pic;
+  if (gpu_ && !gpu_->Resize(w, h, pic)) {
+    fprintf(stderr, "vlm2 hd: GPU canvases %d x %d: %s - drawing on the CPU\n", w, h, HdGpu::Error());
+    gpu_.reset();
+  }
+  if (gpu_) for (auto& f : fb_) f.clear();
+  else for (auto& f : fb_) f = pic;
   view_.clear();
+  gpu_view_ = false;
   viewing_ = false;
   shown_ = 0;
+}
+
+HdRenderer::HdRenderer() = default;
+HdRenderer::~HdRenderer() = default;
+
+bool HdRenderer::UseGpu(SDL_GPUDevice* dev) {
+  std::unique_ptr<HdGpu> g(HdGpu::Create(dev));
+  if (!g) {
+    fprintf(stderr, "vlm2 hd: no GPU renderer (%s) - drawing on the CPU\n", HdGpu::Error());
+    return false;
+  }
+  if (w_ && !g->Resize(w_, h_, viewing_ ? view_ : fb_[shown_])) {
+    fprintf(stderr, "vlm2 hd: GPU canvases: %s - drawing on the CPU\n", HdGpu::Error());
+    return false;
+  }
+  gpu_ = std::move(g);
+  for (auto& f : fb_) f.clear();
+  view_.clear();
+  gpu_view_ = viewing_ = false;
+  shown_ = 0;
+  return true;
+}
+
+SDL_GPUTexture* HdRenderer::GpuPicture() {
+  return gpu_ && w_ ? gpu_->Picture(viewing_ ? 3 : shown_) : nullptr;
+}
+
+void HdRenderer::Finish() {
+  if (gpu_) gpu_->Finish();
+}
+
+void HdRenderer::Floats(std::vector<HdPx>& out) {
+  if (gpu_) gpu_->Download(viewing_ ? 3 : shown_, out);
+  else out = viewing_ ? view_ : fb_[shown_];
 }
 
 void HdRenderer::Render(const HdList& list) {
   if (!w_) return;
   const int dst = (shown_ + 1) % 3;
-  Replay(list, fb_[shown_].data(), fb_[dst].data(), true);
+  Replay(list, shown_, dst, true);
   shown_ = dst;
   viewing_ = false;
 }
 
-void HdRenderer::Replay(const HdList& list, const HdPx* src, HdPx* dst, bool round) {
+void HdRenderer::Replay(const HdList& list, int src_i, int dst_i, bool round) {
   const float sx = (right_ - left_) / float(w_), sy = (kViewB - kViewT) / float(h_);
+  if (gpu_) {
+    const Canvas c{w_, h_, 0, h_, left_, kViewT, right_, kViewB, sx, sy, 1.f / sx, 1.f / sy, nullptr, nullptr,
+                   diffuse_, sx * sx / 6, sy * sy / 6, HdLoad(0x10808000), &list, round};
+    HdGpu::Job job;
+    const uint32_t tx = uint32_t((w_ + kGpuTile - 1) / kGpuTile), ty = uint32_t((h_ + kGpuTile - 1) / kGpuTile);
+    job.u = {c.L, c.T, c.sx, c.sy, c.isx, c.isy, c.own_x, c.own_y, uint32_t(w_), uint32_t(h_), tx, round ? 1u : 0u,
+             diffuse_ ? 1u : 0u, {}, {c.black.c[0], c.black.c[1], c.black.c[2], c.black.pad}};
+    job.cmds.reserve(list.cmds.size());
+    for (const HdCmd& cmd : list.cmds) {
+      HdGpuCmd g{};
+      if (std::visit([&](const auto& k) { return c.Encode(k, g); }, cmd)) job.cmds.push_back(g);
+    }
+    // per tile, the commands that reach it, in order
+    job.tile_off.assign(size_t(tx) * ty + 1, 0);
+    auto tiles = [&](const HdGpuCmd& g, auto&& fn) {
+      const uint32_t x0 = (g.h[1] & 0xFFFF) / kGpuTile, x1 = ((g.h[1] >> 16) - 1) / kGpuTile;
+      const uint32_t y0 = (g.h[2] & 0xFFFF) / kGpuTile, y1 = ((g.h[2] >> 16) - 1) / kGpuTile;
+      for (uint32_t y = y0; y <= y1; ++y)
+        for (uint32_t x = x0; x <= x1; ++x) fn(y * tx + x);
+    };
+    for (const HdGpuCmd& g : job.cmds) tiles(g, [&](uint32_t t) { ++job.tile_off[t + 1]; });
+    for (size_t t = 1; t < job.tile_off.size(); ++t) job.tile_off[t] += job.tile_off[t - 1];
+    job.tile_list.resize(job.tile_off.back());
+    std::vector<uint32_t> fill(job.tile_off.begin(), job.tile_off.end() - 1);
+    for (uint32_t i = 0; i < job.cmds.size(); ++i) tiles(job.cmds[i], [&](uint32_t t) { job.tile_list[fill[t]++] = i; });
+    for (const HdTex& t : list.textures) job.texels.insert(job.texels.end(), t.begin(), t.end());
+    for (const HdTable& t : list.tables) job.tables.insert(job.tables.end(), t.begin(), t.end());
+    gpu_->Replay(job, src_i, dst_i);
+    return;
+  }
+  const HdPx* src = src_i == 3 ? view_.data() : fb_[src_i].data();
+  HdPx* dst = dst_i == 3 ? view_.data() : fb_[dst_i].data();
   Canvas base{w_, h_, 0, h_, left_, kViewT, right_, kViewB, sx, sy, 1.f / sx, 1.f / sy, src, dst, diffuse_,
               sx * sx / 6, sy * sy / 6, HdLoad(0x10808000), &list, round};
   if (std::getenv("VLM2_HD_PROFILE")) {  // tests: time each kind of command, on this thread
@@ -674,14 +849,21 @@ void HdRenderer::Preview(const HdList& prev, const HdList& cur, double t) {
         },
         cur.cmds[i]);
   // (what no command draws keeps the last preview's picture)
-  if (view_.size() != size_t(w_) * h_) view_ = fb_[shown_];
-  Replay(work_, fb_[shown_].data(), view_.data(), false);
+  if (gpu_) {
+    if (!gpu_view_) gpu_->Copy(shown_, 3);
+    gpu_view_ = true;
+  } else if (view_.size() != size_t(w_) * h_) {
+    view_ = fb_[shown_];
+  }
+  Replay(work_, shown_, 3, false);
   viewing_ = true;
 }
 
 void HdRenderer::Rgba(uint8_t* out, int pitch) {
   if (!w_) return;
-  const HdPx* f = viewing_ ? view_.data() : fb_[shown_].data();
+  std::vector<HdPx> down;
+  if (gpu_) gpu_->Download(viewing_ ? 3 : shown_, down);
+  const HdPx* f = gpu_ ? down.data() : viewing_ ? view_.data() : fb_[shown_].data();
   const int bands = std::min(h_, pool_.Threads() * 2);
   pool_.Run(bands, [&](int b) {
     for (int y = h_ * b / bands; y < h_ * (b + 1) / bands; ++y) {

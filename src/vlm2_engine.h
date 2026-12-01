@@ -43,6 +43,8 @@ class Engine {
     hd_ = r;
     hd_steps_ = steps == 3 ? 3 : 1;
   }
+  // Tests: a second HD renderer given the same calls (vlm2test --gpu: the GPU's against the CPU's).
+  void SetHdMirror(HdRenderer* r) { mirror_ = r; }
   bool HdFresh() const { return hd_fresh_; }
   int HdSteps() const { return hd_steps_; }
   const HdList& Commands() const { return list_; }  // the last frame's, when an HD renderer is set
@@ -67,6 +69,7 @@ class Engine {
   Feed::Field last_{};
   Ctx ctx_;
   HdRenderer* hd_ = nullptr;
+  HdRenderer* mirror_ = nullptr;
   HdList list_, prev_list_;
   int hd_steps_ = 1, phase_ = 0;
   bool hd_fresh_ = false;

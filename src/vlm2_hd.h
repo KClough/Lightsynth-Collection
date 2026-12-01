@@ -14,13 +14,18 @@
 #include <condition_variable>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <thread>
 #include <variant>
 #include <vector>
 
+struct SDL_GPUDevice;
+struct SDL_GPUTexture;
+
 namespace vlm2 {
 
+class HdGpu;
 struct HdPx { float c[3]; float pad; };
 HdPx HdLoad(uint32_t w);  // a stored YCrCb word (bytes Y Cr Cb -) as pixel-register values
 
@@ -123,6 +128,20 @@ class HdPool {
 
 class HdRenderer {
  public:
+  HdRenderer();
+  ~HdRenderer();
+  // Draw on the GPU (src/vlm2_gpu: SDL's GPU API, one compute dispatch a replay) instead of the CPU: `dev` = the
+  // device to share (vlm2.exe: its SDL renderer's), null = a device of its own (tests). False: no device or no
+  // shaders - the CPU draws on. Either way the same commands, the same maths.
+  bool UseGpu(SDL_GPUDevice* dev);
+  bool OnGpu() const { return gpu_ != nullptr; }
+  // On the GPU: the picture shown (the preview or the newest frame) as an RGBA8 texture (sampler usage); the same
+  // texture until the size changes.
+  SDL_GPUTexture* GpuPicture();
+  // Waits until the GPU has drawn all it was given (tests: timing).
+  void Finish();
+  // Tests: the picture shown, as floats (pixel-register values).
+  void Floats(std::vector<HdPx>& out);
   // The canvas: w x h pixels showing the view across `aspect` (display width / height; the N501's view is 4:3 -
   // wider reaches out left and right). Clears the frames when the size changes.
   void Configure(int w, int h, double aspect = 4.0 / 3.0);
@@ -151,7 +170,10 @@ class HdRenderer {
   bool diffuse_ = true;
   float left_ = -0.5f, right_ = 175.5f;  // the canvas's edges in view coordinates
   std::vector<HdPx> fb_[3];
-  void Replay(const HdList& list, const HdPx* src, HdPx* dst, bool round);
+  // Frames 0-2 in turn, 3 = the preview.
+  void Replay(const HdList& list, int src, int dst, bool round);
+  std::unique_ptr<HdGpu> gpu_;
+  bool gpu_view_ = false;     // the GPU's preview buffer holds a picture
   HdList work_;               // the preview's commands
   std::vector<HdPx> view_;    // the preview
   bool viewing_ = false;      // Rgba shows the preview
