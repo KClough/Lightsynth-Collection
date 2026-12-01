@@ -1,16 +1,18 @@
 // vlm2.exe: VLM-2 (Nuon, 2000) running natively (src/vlm2_engine) on the PC's music. Needs the player's Samsung
 // DVD-N501 firmware update (the zip as downloaded, or the NUON.CD in it) or a flash dump: --firmware=<file>, else
 // nuon.zip / NUON.CD / any zip or .cd holding it next to the exe, in game\, or Private\VLM2\ up the tree.
-// Controls: left / right (d-pad, LB / RB) effect, up / down ten effects, Y / R random, Start / A auto change
-// (off / power / 30 s), X / B beat detection (off / RAQ 1 / RAQ 2), left stick = VLM-2's stick, H high resolution /
-// the N501's own pixels, D the N501's softening on / off, F 60 / 20 pictures a second, W widescreen (the picture
-// reaches out to the window's sides) / 4:3, F11 fullscreen, Esc / Back quit.
-// High resolution (src/vlm2_hd): the picture drawn at the window's size, up to --hd-max=<rows> (default 2160 on the
-// GPU, 1080 on the CPU); --hd=0 starts with the N501's 176 x 120. Drawn on the GPU (src/vlm2_gpu, through SDL's GPU
-// renderer's device) when it can, else on the CPU; --hd-cpu = the CPU. 60 a second (--fps=20 for the N501's 20): previews between its frames
-// (HdRenderer::Preview); its frames themselves stay as they are.
-// Tests: --headless --frames=N --music=<file> --effect=E --shot=F:<bmp> (F = frame, 20 a second) [--hd=WxH: the
-// shots at that size].
+// Settings: userdata\vlm2_settings.txt, the menu (Esc / Back; src/vlm2_menu): auto change (off / VLM-2's own on the
+// music / a timer, 10 s steps), beat detection, the remaster (off = as the Nuon: 176 x 120, 20 a second, 4:3) and,
+// remastered, the resolution, widescreen, 60 / 20 a second, soft / sharp trails. Controls: vlm2_menu.h; also F 60 /
+// 20 a second, W widescreen, D trails, F11 fullscreen.
+// Remastered (src/vlm2_hd): the picture drawn at the window's size (or the resolution set; capped at 2160 rows on
+// the GPU, 1080 on the CPU), on the GPU (src/vlm2_gpu, through SDL's GPU renderer's device) when it can, else on the
+// CPU (--hd-cpu); 60 a second = previews between the N501's frames, which stay as they are.
+// Options: --userdata=<dir>, --from-launcher, --set=key=value (this run only), --effect=E, --music=<file> (tests: a
+// file instead of the PC's sound). Window tests: --winsize=WxH (windowed), --menu=F (the menu open, every section, at
+// shown frame F), --frameshot=F:<bmp> (the window after shown frame F, then quit).
+// Headless tests (no settings): --headless --frames=N --music=<file> --effect=E --shot=F:<bmp> (F = frame, 20 a
+// second) [--hd=WxH: the shots at that size; --fps=20; --hd-cpu].
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 
@@ -23,15 +25,45 @@
 #include <string>
 #include <vector>
 
+#include "controls.h"
+#include "menu.h"
 #include "music.h"
+#include "runlog.h"
+#include "settings.h"
 #include "vlm2_engine.h"
 #include "vlm2_firmware.h"
 #include "vlm2_hd.h"
+#include "vlm2_menu.h"
 #include "vlm2_state.h"
 
 namespace fs = std::filesystem;
 
 namespace {
+
+const char* kDefaults = R"(# VLM-2 settings (the menu: Esc / Back).
+
+# 1 = start fullscreen (F11 toggles and saves it).
+fullscreen = 1
+# 1 = wait for the display when presenting (no tearing).
+vsync = 1
+# Auto change: off, music (VLM-2's own, on the music's power) or timer (every auto_seconds, 10 s steps).
+auto_change = off
+auto_seconds = 60
+# What the timer picks: random or next.
+auto_order = random
+# Beat detection, as the N501 remote's RAQ button: 0 off, 1 RAQ 1, 2 RAQ 2.
+beat_detect = 2
+# 1 = remastered (high resolution, 60 a second, widescreen); 0 = as the Nuon (176 x 120, 20 a second, 4:3).
+remaster = 1
+# Remastered: the picture's rows (auto = the window's; lower for slower PCs), widescreen 1 / 0, smooth 1 = 60
+# pictures a second / 0 = 20, softening 1 = trails soft as the N501's / 0 = sharp.
+resolution = auto
+widescreen = 1
+smooth = 1
+softening = 1
+# Picture scaling to the window: smooth (bilinear) or sharp (nearest pixel).
+picture_filter = smooth
+)";
 
 bool Arg(const char* a, const char* name, std::string& v) {
   const size_t n = strlen(name);
@@ -78,35 +110,55 @@ void SaveBmp(const fs::path& path, const uint8_t* rgb, int w, int h) {
   if (s) { SDL_SaveBMP(s, reinterpret_cast<const char*>(path.u8string().c_str())); SDL_DestroySurface(s); }
 }
 
-const char* kAutoNames[] = {"AUTO OFF", "AUTO: THE MUSIC", "AUTO: EVERY 30 S"};
+// The picture as the settings ask for it.
+struct Look {
+  bool remaster = true, wide = true, smooth = true, soft = true, sharp_scale = false;
+  int rows = 0;  // 0 = the window's
+  bool operator==(const Look&) const = default;
+};
+Look ReadLook() {
+  Look l;
+  l.remaster = settings::Num("remaster", 1) != 0;
+  l.wide = settings::Num("widescreen", 1) != 0;
+  l.smooth = settings::Num("smooth", 1) != 0;
+  l.soft = settings::Num("softening", 1) != 0;
+  l.sharp_scale = settings::Str("picture_filter", "smooth") == "sharp";
+  const std::string r = settings::Str("resolution", "auto");
+  l.rows = r == "auto" ? 0 : std::clamp(atoi(r.c_str()), 120, 4320);
+  return l;
+}
 
 }  // namespace
 
 int main(int argc, char** argv) {
-  std::string firmware, music_file, v;
-  bool headless = false;
-  int frames = -1, effect = -1, hd_max = 0, hd_w = 0, hd_h = 0;
-  bool hd_on = true, hd_cpu = false;
-  int hd_steps = 3;  // 3: 60 pictures a second, 1: the N501's 20
-  bool wide = true;  // in HD the picture fills the window's width (the N501's 4:3 reaching out to its sides)
-  std::map<int, std::string> shots;
+  std::string firmware, music_file, userdata, v;
+  bool headless = false, from_launcher = false;
+  int frames = -1, effect = -1, hd_w = 0, hd_h = 0, win_w = 0, win_h = 0, menu_frame = -1;
+  bool hd_cpu = false;
+  int hd_steps = 3;  // headless: 3 = 60 pictures a second, 1 = the N501's 20
+  std::map<int, std::string> shots, frameshots;
+  std::vector<std::pair<std::string, std::string>> sets;
   for (int i = 1; i < argc; ++i) {
     if (Arg(argv[i], "--firmware", v)) firmware = v;
     else if (Arg(argv[i], "--music", v)) music_file = v;
     else if (Arg(argv[i], "--headless", v)) headless = true;
     else if (Arg(argv[i], "--frames", v)) frames = atoi(v.c_str());
     else if (Arg(argv[i], "--effect", v)) effect = atoi(v.c_str());
-    else if (Arg(argv[i], "--hd-max", v)) hd_max = std::max(120, atoi(v.c_str()));
     else if (Arg(argv[i], "--hd-cpu", v)) hd_cpu = true;
     else if (Arg(argv[i], "--fps", v)) hd_steps = atoi(v.c_str()) == 20 ? 1 : 3;
-    else if (Arg(argv[i], "--wide", v)) wide = v != "0";
-    else if (Arg(argv[i], "--hd", v)) {
-      if (v == "0") hd_on = false;
-      else sscanf(v.c_str(), "%dx%d", &hd_w, &hd_h);
+    else if (Arg(argv[i], "--hd", v)) sscanf(v.c_str(), "%dx%d", &hd_w, &hd_h);
+    else if (Arg(argv[i], "--userdata", v)) userdata = v;
+    else if (Arg(argv[i], "--from-launcher", v)) from_launcher = true;
+    else if (Arg(argv[i], "--winsize", v)) sscanf(v.c_str(), "%dx%d", &win_w, &win_h);
+    else if (Arg(argv[i], "--menu", v)) menu_frame = atoi(v.c_str());
+    else if (Arg(argv[i], "--set", v)) {
+      const size_t e = v.find('=');
+      if (e != std::string::npos) sets.emplace_back(v.substr(0, e), v.substr(e + 1));
     }
-    else if (Arg(argv[i], "--shot", v)) {
+    else if (Arg(argv[i], "--shot", v) || Arg(argv[i], "--frameshot", v)) {
       const size_t c = v.find(':');
-      if (c != std::string::npos) shots[atoi(v.substr(0, c).c_str())] = v.substr(c + 1);
+      auto& m = strncmp(argv[i], "--frameshot", 11) == 0 ? frameshots : shots;
+      if (c != std::string::npos) m[atoi(v.substr(0, c).c_str())] = v.substr(c + 1);
     }
   }
 
@@ -120,8 +172,6 @@ int main(int argc, char** argv) {
     if (headless) return 1;
   }
   eng.rate = 48000;
-  if (effect >= 0) eng.SetEffect(effect);
-  else if (loaded) eng.SetEffect(int(SDL_rand(eng.EffectCount())));
 
   if (!music_file.empty()) music::StartTestFile(music_file);
   else music::StartLoopback();
@@ -130,9 +180,10 @@ int main(int argc, char** argv) {
   vlm2::HdRenderer hd;
   std::vector<int16_t> buf;
   int made = 0;
+  bool silent = true;
   // one 60 Hz field: the music's share, the engine's field
   auto field = [&]() -> bool {
-    music::Analyse(1.0 / 60);
+    silent = music::Analyse(1.0 / 60).silent;
     buf.resize(800 * 2);
     music::PullStereo(buf.data(), 800, 48000);
     eng.Push(buf.data(), 800);
@@ -142,6 +193,8 @@ int main(int argc, char** argv) {
   };
 
   if (headless) {
+    if (effect >= 0) eng.SetEffect(effect);
+    else eng.SetEffect(int(SDL_rand(eng.EffectCount())));
     if (frames < 0) frames = 200;
     std::vector<uint8_t> rgba;
     if (hd_w > 0 && hd_h > 0) {
@@ -168,7 +221,16 @@ int main(int argc, char** argv) {
   }
 
   if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) return 1;
-  SDL_Window* win = SDL_CreateWindow("VLM-2", 1280, 720, SDL_WINDOW_RESIZABLE);
+  const fs::path udir = userdata.empty() ? ExeDir() / "userdata" : fs::absolute(fs::u8path(userdata));
+  fs::create_directories(udir);
+  if (from_launcher) runlog::Start(udir, "vlm2");
+  settings::SetDefaultText(kDefaults);
+  settings::Load((udir / "vlm2_settings.txt").string());
+  for (auto& [k, val] : sets) settings::Set(k, val);
+
+  const bool test_window = win_w > 0 && win_h > 0;
+  SDL_Window* win = SDL_CreateWindow("VLM-2", test_window ? win_w : 1280, test_window ? win_h : 720,
+                                     SDL_WINDOW_RESIZABLE);
   // SDL's GPU renderer (D3D12; DXIL shaders): its device draws the HD picture too, straight into a texture it shows
   SDL_Renderer* ren = nullptr;
   {
@@ -180,28 +242,42 @@ int main(int argc, char** argv) {
     SDL_DestroyProperties(props);
   }
   if (!ren) ren = SDL_CreateRenderer(win, nullptr);
-  SDL_SetRenderVSync(ren, 1);
+  SDL_SetRenderVSync(ren, settings::Num("vsync", 1) != 0 ? 1 : 0);
   if (SDL_GPUDevice* dev = hd_cpu ? nullptr : SDL_GetGPURendererDevice(ren)) hd.UseGpu(dev);
   fprintf(stderr, "vlm2: renderer %s, HD picture on the %s\n", SDL_GetRendererName(ren), hd.OnGpu() ? "GPU" : "CPU");
-  if (!hd_max) hd_max = hd.OnGpu() ? 2160 : 1080;
-  SDL_GPUTexture* hd_gpu_tex = nullptr;  // what hd_tex wraps (GPU)
+  const int row_cap = hd.OnGpu() ? 2160 : 1080;
+  vlm2_menu::Install(from_launcher, hd.OnGpu());
+  if (!test_window && settings::Num("fullscreen", 1) != 0) SDL_SetWindowFullscreen(win, true);
+
+  // the effect: --effect, else the last one, else at random
+  if (loaded) {
+    const int last = int(settings::Num("effect", -1));
+    eng.SetEffect(effect >= 0 ? effect % eng.EffectCount()
+                  : last >= 0 && last < eng.EffectCount() ? last
+                                                           : int(SDL_rand(eng.EffectCount())));
+  }
+
   SDL_Texture* tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_RGB24, SDL_TEXTUREACCESS_STREAMING, vlm2::kViewW,
                                        vlm2::kViewH);
-  SDL_SetTextureScaleMode(tex, SDL_SCALEMODE_LINEAR);
-  SDL_Texture* hd_tex = nullptr;  // the HD canvas, remade when its size changes
-  bool diffuse = true;
-  // The picture's place: 4:3 as big as fits the window - or, widescreen in HD, the window's whole width (up to 4:1).
-  // In HD the canvas is that size (rows capped by --hd-max).
+  SDL_Texture* hd_tex = nullptr;         // the HD canvas, remade when its size changes
+  SDL_GPUTexture* hd_gpu_tex = nullptr;  // what hd_tex wraps (GPU)
+  Look look = ReadLook(), applied;
+  bool have_applied = false;
+  // The picture's place: 4:3 as big as fits the window - or, widescreen remastered, the window's whole width (up to
+  // 4:1). Remastered, the canvas is that size (rows: the resolution set, never more than the window's or the cap).
   SDL_FRect pic{};
   double hd_aspect = 0;
   auto place = [&]() {
     int ow = 0, oh = 0;
     SDL_GetRenderOutputSize(ren, &ow, &oh);
-    const double aspect = hd_on && wide && oh > 0 ? std::clamp(double(ow) / oh, 4.0 / 3.0, 4.0) : 4.0 / 3.0;
+    const double aspect = look.remaster && look.wide && oh > 0 ? std::clamp(double(ow) / oh, 4.0 / 3.0, 4.0) : 4.0 / 3.0;
     const float s = std::min(ow / float(aspect), float(oh));
     pic = {(ow - float(aspect) * s) / 2, (oh - s) / 2, float(aspect) * s, s};
-    if (!hd_on) return;
-    int h = std::min(int(pic.h), hd_max) & ~1;
+    if (!look.remaster) {
+      eng.SetHd(nullptr);
+      return;
+    }
+    int h = std::min({int(pic.h), row_cap, look.rows > 0 ? look.rows : row_cap}) & ~1;
     if (h < 120) h = 120;
     const int w = int(h * aspect) & ~1;
     if (hd.Width() != w || hd.Height() != h || hd_aspect != aspect) {
@@ -210,131 +286,154 @@ int main(int argc, char** argv) {
       if (hd_tex) SDL_DestroyTexture(hd_tex);
       hd_tex = nullptr;
       hd_gpu_tex = nullptr;
-      if (!hd.OnGpu()) {
-        hd_tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STREAMING, w, h);
-        SDL_SetTextureScaleMode(hd_tex, SDL_SCALEMODE_LINEAR);
-      }
+      if (!hd.OnGpu()) hd_tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STREAMING, w, h);
     }
-    eng.SetHd(&hd, hd_steps);
+    hd.SetDiffuse(look.soft);
+    eng.SetHd(&hd, look.smooth ? 3 : 1);
   };
-  place();
-  SDL_Gamepad* pad = nullptr;
+  auto apply_look = [&]() {
+    look = ReadLook();
+    if (have_applied && look == applied) return;
+    applied = look;
+    have_applied = true;
+    place();
+  };
+  apply_look();
 
-  int auto_mode = 0;
-  std::string toast;
-  uint64_t toast_until = 0;
-  auto say = [&](const std::string& s) { toast = s; toast_until = SDL_GetTicks() + 2500; };
+  SDL_Gamepad* pad = nullptr;
+  auto toast = [&](const std::string& s) { menu::Toast(s, SDL_GetTicksNS()); };
   auto show_effect = [&]() {
+    if (settings::Num("show_names", 1) == 0) return;
     char b[64];
-    snprintf(b, sizeof b, "EFFECT %d", eng.Effect());
-    say(b);
+    snprintf(b, sizeof b, "Effect %d", eng.Effect());
+    toast(b);
   };
   auto step = [&](int d) {
     if (!loaded) return;
     const int n = eng.EffectCount();
     eng.SetEffect(((eng.Effect() + d) % n + n) % n);
-    show_effect();
   };
   auto random = [&]() {
     if (!loaded) return;
-    eng.SetEffect(int(SDL_rand(eng.EffectCount())));
-    show_effect();
+    const int n = eng.EffectCount(), cur = eng.Effect();
+    int e = int(SDL_rand(n - 1));
+    eng.SetEffect(e >= cur ? e + 1 : e);  // never the one on
   };
-  auto cycle_auto = [&]() {
-    auto_mode = (auto_mode + 1) % 3;
-    eng.SetAutoChange(auto_mode);
-    say(kAutoNames[auto_mode]);
+  auto auto_name = [&]() -> std::string {
+    const std::string m = settings::Str("auto_change", "off");
+    if (m == "music") return "Auto change: with the music";
+    if (m == "timer") return "Auto change: every " + std::to_string(int(settings::Num("auto_seconds", 60))) + " s";
+    return "Auto change: off";
   };
-  auto cycle_raq = [&]() {  // as the N501's runner: off -> RAQ 1 -> RAQ 2 -> off
-    static const char* names[] = {"BEAT DETECTION OFF", "RAQ 1", "RAQ 2"};
-    const int m = (eng.BeatMode() + 1) % 3;
-    eng.SetBeatMode(m);
-    say(names[m]);
+  if (!music::Active()) toast("Can't listen to the PC's sound (WASAPI loopback)");
+  else if (loaded) show_effect();
+
+  auto set_fullscreen = [&](bool on) {
+    SDL_SetWindowFullscreen(win, on);
+    if (!test_window) settings::Save("fullscreen", on ? "1" : "0");
   };
-  if (loaded) show_effect();
+  auto flip = [&](const char* key, const char* on, const char* off) {
+    const bool now_on = settings::Num(key, 1) == 0;
+    settings::Save(key, now_on ? "1" : "0");
+    toast(now_on ? on : off);
+  };
 
   const uint64_t field_ns = SDL_NS_PER_SECOND / 60;
   uint64_t next = SDL_GetTicksNS();
-  bool fullscreen = false, run = true;
-  int last_effect = eng.Effect();
+  bool run = true, prev_back = false;
+  uint32_t prev_held = 0;
+  int last_effect = eng.Effect(), shown = 0;
+  double timer = 0;  // seconds of music since the last change (the auto change timer)
+  std::string last_mode = settings::Str("auto_change", "off");
   while (run) {
     SDL_Event e;
     while (SDL_PollEvent(&e)) {
       switch (e.type) {
         case SDL_EVENT_QUIT: run = false; break;
         case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED: place(); break;
+        case SDL_EVENT_WINDOW_FOCUS_GAINED: SDL_HideCursor(); break;
+        case SDL_EVENT_WINDOW_FOCUS_LOST: SDL_ShowCursor(); break;
         case SDL_EVENT_GAMEPAD_ADDED: if (!pad) pad = SDL_OpenGamepad(e.gdevice.which); break;
         case SDL_EVENT_GAMEPAD_REMOVED:
           if (pad && SDL_GetGamepadID(pad) == e.gdevice.which) { SDL_CloseGamepad(pad); pad = nullptr; }
           break;
         case SDL_EVENT_KEY_DOWN:
-          switch (e.key.key) {
-            case SDLK_ESCAPE: run = false; break;
-            case SDLK_RIGHT: step(1); break;
-            case SDLK_LEFT: step(-1); break;
-            case SDLK_UP: step(10); break;
-            case SDLK_DOWN: step(-10); break;
-            case SDLK_R: case SDLK_SPACE: random(); break;
-            case SDLK_A: case SDLK_RETURN: cycle_auto(); break;
-            case SDLK_B: cycle_raq(); break;
-            case SDLK_F11: fullscreen = !fullscreen; SDL_SetWindowFullscreen(win, fullscreen); break;
-            case SDLK_H:
-              hd_on = !hd_on;
-              if (!hd_on) eng.SetHd(nullptr);
-              place();
-              say(hd_on ? "HIGH RESOLUTION" : "THE N501'S OWN PIXELS");
-              break;
-            case SDLK_W:
-              wide = !wide;
-              place();
-              say(wide ? "WIDESCREEN" : "4:3, AS THE N501");
-              break;
-            case SDLK_F:
-              hd_steps = hd_steps == 3 ? 1 : 3;
-              if (hd_on) eng.SetHd(&hd, hd_steps);
-              say(hd_steps == 3 ? "60 PICTURES A SECOND" : "20 PICTURES A SECOND, AS THE N501");
-              break;
-            case SDLK_D:
-              diffuse = !diffuse;
-              hd.SetDiffuse(diffuse);
-              say(diffuse ? "SOFTENING AS THE N501" : "SHARP TRAILS");
-              break;
-            default: break;
-          }
-          break;
-        case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
-          switch (e.gbutton.button) {
-            case SDL_GAMEPAD_BUTTON_DPAD_RIGHT: case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER: step(1); break;
-            case SDL_GAMEPAD_BUTTON_DPAD_LEFT: case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER: step(-1); break;
-            case SDL_GAMEPAD_BUTTON_DPAD_UP: step(10); break;
-            case SDL_GAMEPAD_BUTTON_DPAD_DOWN: step(-10); break;
-            case SDL_GAMEPAD_BUTTON_NORTH: random(); break;
-            case SDL_GAMEPAD_BUTTON_START: case SDL_GAMEPAD_BUTTON_SOUTH: cycle_auto(); break;
-            case SDL_GAMEPAD_BUTTON_WEST: cycle_raq(); break;
-            case SDL_GAMEPAD_BUTTON_BACK: run = false; break;
-            default: break;
-          }
+          if (e.key.repeat) break;
+          if (e.key.key == SDLK_F11) set_fullscreen(!(SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN));
+          else if (menu::IsOpen()) break;
+          else if (e.key.key == SDLK_ESCAPE) menu::Open();
+          else if (e.key.key == SDLK_F) flip("smooth", "60 pictures a second", "20 pictures a second, as the N501");
+          else if (e.key.key == SDLK_W) flip("widescreen", "Widescreen", "4:3, as the N501");
+          else if (e.key.key == SDLK_D) flip("softening", "Trails soft, as the N501", "Trails sharp");
           break;
         default: break;
       }
     }
-    if (pad) {
-      auto ax = [&](SDL_GamepadAxis a) { return int(SDL_GetGamepadAxis(pad, a)) / 256; };  // -128..127
-      const int y = -ax(SDL_GAMEPAD_AXIS_LEFTY);  // up = positive
-      eng.SetStick(ax(SDL_GAMEPAD_AXIS_LEFTX), y > 127 ? 127 : y);
+    const uint64_t now = SDL_GetTicksNS();
+    {  // the menu: Back opens it; while open it has the pad and keys
+      const bool back = pad && SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_BACK);
+      const uint32_t held = controls::Held(pad), pressed = held & ~prev_held;
+      prev_held = held;
+      if (!menu::IsOpen() && back && !prev_back) menu::Open();
+      prev_back = back;
+      if (menu::IsOpen()) {
+        menu::Nav nav = menu::ReadNav(pad, SDL_GetKeyboardState(nullptr));
+        for (int b = 0; b < controls::kButtonCount; ++b)
+          if (pressed >> b & 1) { nav.new_button = b; break; }
+        switch (menu::Update(nav, now)) {
+          case menu::kQuit: run = false; break;
+          case menu::kToggleFullscreen: set_fullscreen(!(SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN)); break;
+          default: break;
+        }
+      } else {
+        const vlm2_menu::Commands c = vlm2_menu::Read(pad, SDL_GetKeyboardState(nullptr), now);
+        if (c.effect_step) step(c.effect_step);
+        if (c.random) random();
+        if (c.cycle_auto) {
+          const std::string m = settings::Str("auto_change", "off");
+          settings::Save("auto_change", m == "off" ? "music" : m == "music" ? "timer" : "off");
+          toast(auto_name());
+        }
+        if (c.cycle_beat) {
+          static const char* names[] = {"Beat detection off", "Beat detection: RAQ 1", "Beat detection: RAQ 2"};
+          const int b = (int(settings::Num("beat_detect", 2)) + 1) % 3;
+          settings::Save("beat_detect", std::to_string(b));
+          toast(names[b]);
+        }
+        if (c.toggle_remaster)
+          flip("remaster", "Remastered", "As the Nuon: 176 x 120, 20 a second, 4:3");
+        eng.SetStick(c.stick_x, c.stick_y);
+      }
     }
+    // the settings as they are now (the menu or a key may have changed them)
+    apply_look();
+    const std::string mode = settings::Str("auto_change", "off");
+    if (mode != last_mode) { last_mode = mode; timer = 0; }
+    eng.SetAutoChange(mode == "music" ? 1 : 0);
+    eng.SetBeatMode(std::clamp(int(settings::Num("beat_detect", 2)), 0, 2));
 
     // the fields due (VLM-2 keeps its own 60 Hz clock; a long stall skips ahead)
-    const uint64_t now = SDL_GetTicksNS();
     if (now - next > SDL_NS_PER_SECOND / 4 && now > next) next = now;
     bool fresh = false, fresh_hd = false;
     while (loaded && next <= now) {
       fresh |= field();
       fresh_hd |= eng.HdFresh();
       next += field_ns;
+      if (mode == "timer" && !silent) timer += 1.0 / 60;  // (the timer waits while nothing plays)
     }
-    if (eng.Effect() != last_effect) { last_effect = eng.Effect(); show_effect(); }
-    if (fresh_hd && hd_on && hd.OnGpu()) {
+    if (loaded && mode == "timer" && timer >= std::clamp(settings::Num("auto_seconds", 60), 10.0, 3600.0)) {
+      if (settings::Str("auto_order", "random") == "next") step(1);
+      else random();
+    }
+    if (eng.Effect() != last_effect) {
+      last_effect = eng.Effect();
+      fprintf(stderr, "vlm2: effect %d (%.1f s)\n", last_effect, double(now) * 1e-9);
+      timer = 0;
+      settings::Save("effect", std::to_string(last_effect));
+      show_effect();
+    }
+
+    if (fresh_hd && look.remaster && hd.OnGpu()) {
       SDL_GPUTexture* t = hd.GpuPicture();
       if (t && t != hd_gpu_tex) {  // a new size: wrap the GPU's texture for the renderer
         if (hd_tex) SDL_DestroyTexture(hd_tex);
@@ -346,43 +445,57 @@ int main(int argc, char** argv) {
         SDL_SetPointerProperty(props, SDL_PROP_TEXTURE_CREATE_GPU_TEXTURE_POINTER, t);
         hd_tex = SDL_CreateTextureWithProperties(ren, props);
         SDL_DestroyProperties(props);
-        if (hd_tex) SDL_SetTextureScaleMode(hd_tex, SDL_SCALEMODE_LINEAR);
-        else fprintf(stderr, "vlm2: wrapping the GPU picture: %s\n", SDL_GetError());
+        if (!hd_tex) fprintf(stderr, "vlm2: wrapping the GPU picture: %s\n", SDL_GetError());
         hd_gpu_tex = t;
       }
-    } else if (fresh_hd && hd_on && hd_tex) {
+    } else if (fresh_hd && look.remaster && hd_tex) {
       void* px = nullptr;
       int pitch = 0;
       if (SDL_LockTexture(hd_tex, nullptr, &px, &pitch)) {
         hd.Rgba(static_cast<uint8_t*>(px), pitch);
         SDL_UnlockTexture(hd_tex);
       }
-    } else if (fresh && !hd_on) {
+    }
+    if (fresh) {  // (the N501's own picture: kept current, so turning the remaster off shows it at once)
       eng.PictureRgb(rgb.data());
       SDL_UpdateTexture(tex, nullptr, rgb.data(), vlm2::kViewW * 3);
     }
 
+    int ow = 0, oh = 0;
+    SDL_GetRenderOutputSize(ren, &ow, &oh);
     SDL_SetRenderDrawColor(ren, 0, 0, 0, 255);
     SDL_RenderClear(ren);
-    if (loaded) SDL_RenderTexture(ren, hd_on && hd_tex ? hd_tex : tex, nullptr, &pic);
-    const uint64_t t = SDL_GetTicks();
-    // text on a 480-row grid over the picture
-    const float ts = pic.h / 480;
-    SDL_SetRenderScale(ren, ts, ts);
-    const float tx = pic.x / ts, ty = pic.y / ts;
-    SDL_SetRenderDrawColor(ren, 255, 140, 220, 255);
-    if (!loaded) {
+    SDL_Texture* show = look.remaster && hd_tex ? hd_tex : tex;
+    if (loaded) {
+      SDL_SetTextureScaleMode(show, look.sharp_scale ? SDL_SCALEMODE_NEAREST : SDL_SCALEMODE_LINEAR);
+      SDL_RenderTexture(ren, show, nullptr, &pic);
+    } else {  // text on a 480-row grid over the picture
+      const float ts = pic.h / 480;
+      SDL_SetRenderScale(ren, ts, ts);
+      const float tx = pic.x / ts, ty = pic.y / ts;
+      SDL_SetRenderDrawColor(ren, 60, 220, 200, 255);
       SDL_RenderDebugText(ren, tx + 16, ty + 220, "VLM-2 NEEDS THE SAMSUNG DVD-N501 FIRMWARE UPDATE");
       SDL_RenderDebugText(ren, tx + 16, ty + 236, "DOWNLOAD IT FROM www.nuon-dome.com/n501firmware.html");
       SDL_RenderDebugText(ren, tx + 16, ty + 252, "AND PUT THE ZIP NEXT TO vlm2.exe (NO NEED TO UNZIP IT)");
       SDL_RenderDebugText(ren, tx + 16, ty + 268, err.substr(0, 76).c_str());
-    } else if (t < toast_until) {
-      SDL_RenderDebugText(ren, tx + 16, ty + 456, toast.c_str());
+      SDL_SetRenderScale(ren, 1, 1);
     }
-    SDL_SetRenderScale(ren, 1, 1);
+    if (menu::Shown()) menu::Draw(ren, ow, oh);
+    menu::DrawToast(ren, ow, oh, SDL_GetTicksNS());
+    ++shown;
+    if (shown == menu_frame) menu::Open(true);
+    if (auto s = frameshots.find(shown); s != frameshots.end()) {
+      if (SDL_Surface* sf = SDL_RenderReadPixels(ren, nullptr)) {
+        SDL_SaveBMP(sf, s->second.c_str());
+        SDL_DestroySurface(sf);
+      }
+      frameshots.erase(s);
+      if (frameshots.empty()) run = false;
+    }
     SDL_RenderPresent(ren);
   }
   if (hd_tex) SDL_DestroyTexture(hd_tex);
+  SDL_DestroyTexture(tex);
   SDL_DestroyRenderer(ren);
   SDL_DestroyWindow(win);
   SDL_Quit();

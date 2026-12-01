@@ -63,8 +63,8 @@ Not in the collection (yet):
      (expect only float noise; any structure = a port bug), over the HD survey effects (logs\hdsurvey) at 20 and 60;
      timing per frame. Keep the CPU renderer as reference and fallback (no GPU device / --hd-cpu).
    - Then: 120 Hz (Preview takes any t already: 5 previews + the frame per 1/20 s) and no --hd-max cap by default.
-2. Collection integration: settings menu (src/menu.cpp: HD / 60 / widescreen / softening / resolution cap / auto
-   change / beat detection), effect names (as vlm_fx kNames, from contact sheets of all 152), launcher panel
+2. Collection integration: settings menu (DONE 2026-12-01: src/vlm2_menu - auto change off / music / timer in 10 s
+   steps, beat detection, remaster on / off = as the Nuon, resolution, widescreen, 60 / 20, trails), effect names (as vlm_fx kNames, from contact sheets of all 152), launcher panel
    (cover, history card, the nuon-dome link, drop nuon.zip on the window to install it - as Neon's dash.xex),
    Lightshow (--showcase, show pad: right stick = VLM-2's stick), icon, packaging (firmware user-supplied, never
    shipped).

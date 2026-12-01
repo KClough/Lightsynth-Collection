@@ -374,18 +374,29 @@ Edit / Write tools: Python edit scripts in shell heredocs have turned "\n" in C+
   +0x34 area 175 x 119, +0x3C centre 7FEF7FEF, +0x44 window address; same in every recording) - without it the
   shape routines drew nothing (effects 0-3 black). vlm2test --diff=<.vst> --firmware= = a recorded header and
   descriptor against the stored bank. Not yet verified exactly against vlm2rec (other start values, effect change).
-- build\vlm2.exe (src/vlm2_main.cpp, first cut): SDL window (1280 x 720), music.cpp loopback -> PullStereo 800
-  frames at 48 kHz per 60 Hz field, a random effect at start. HD by default: the canvas = the picture's size on
-  screen (rows capped by --hd-max, default 2160 on the GPU, 1080 on the CPU), 60 a second (--fps=20), widescreen = the window's aspect (--wide=0);
-  keys H HD / the N501's pixels, D softening, F 60 / 20, W widescreen / 4:3. A resize resamples the picture. Firmware: --firmware=, else nuon.zip / NUON.CD / any zip or .cd holding
-  it (read straight from the zip, as downloaded from www.nuon-dome.com/n501firmware.html) next to the exe or in
-  game\, or Private\VLM2\ up the tree; without one the window says what to get and where to put it. Icon / version:
-  res\vlm2.rc (the VLM's icon for now; without them Defender's ML flagged the bare exe, DefenseEvasion.A!ml).
-  Keys: left / right effect, up / down +-10, R / Space random, A / Enter auto change (off / music / 30 s), B beat
-  detection (off / RAQ 1 / RAQ 2; starts RAQ 2, as VLMInit), F11, Esc; pad: d-pad, LB / RB, Y random, X beat
-  detection, A / Start auto, left stick = VLM-2's stick (parameters 1 / 2, -128..127, up +), Back quits.
-  Tests: --headless --frames=N --music= --effect=E --shot=F:x.bmp [--hd=WxH].
-  Not yet: settings menu / names, its own icon, launcher panel (+ the nuon-dome link, drop to install), show pad,
+- build\vlm2.exe (src/vlm2_main.cpp + vlm2_menu.cpp): music.cpp loopback -> PullStereo 800 frames at 48 kHz per
+  60 Hz field. Settings userdata\vlm2_settings.txt (--userdata=, --set=k=v, --from-launcher: runlog + "Return to
+  launcher"); fullscreen by default. The menu (accent teal 60 220 200; Esc / Back): EFFECTS - auto change off /
+  music (VLM-2's own, engine mode 1) / timer (ours: every auto_seconds, 10-600 in 10 s steps, counting only while
+  music plays; auto_order random - never the one on - / next), beat detection (RAQ, default 2), show the effect
+  number; PICTURE - fullscreen, remaster (1; 0 = as the Nuon: the N501's own 176 x 120 picture, 20 a second, 4:3;
+  that picture is kept current, so the switch is instant), and remastered only: resolution (auto = the window's
+  rows, or 2160 / 1440 / 1080 / 900 / 720 / 540 / 360; never past the window or the cap: 2160 GPU, 1080 CPU),
+  widescreen (the window's aspect, up to 4:1), pictures a second (60 / 20), trails (soft as the N501 / sharp);
+  picture scaling smooth / sharp; "Drawn on" the graphics card / the processor; CONTROLS (Info + Binds). Keys and
+  the menu write the same settings; the loop applies whatever changed (ReadLook / apply_look). The last effect is
+  saved (effect), --effect= overrides; stderr logs each change. Firmware: --firmware=, else nuon.zip / NUON.CD /
+  any zip or .cd holding it (read straight from the zip, as downloaded from www.nuon-dome.com/n501firmware.html)
+  next to the exe or in game\, or Private\VLM2\ up the tree; without one the window says what to get and where to
+  put it. Icon / version: res\vlm2.rc (the VLM's icon for now; without them Defender's ML flagged the bare exe,
+  DefenseEvasion.A!ml).
+  Controls (vlm2_menu.h): d-pad left / right effect, up / down +-10 (repeat when held), left stick = VLM-2's stick
+  (parameters 1 / 2, -128..127, up +); bindable (defaults) LB / RB effect, Y random, A / Start auto change cycle, X
+  beat detection cycle, B remaster on / off. Keys: arrows, R / Space random, A / Enter auto, B beat, H remaster,
+  F 60 / 20, W widescreen, D trails, F11, Esc menu.
+  Tests: --headless --frames=N --music= --effect=E --shot=F:x.bmp [--hd=WxH --fps=20 --hd-cpu] (no settings);
+  window: --winsize=WxH --menu=F (open, every section, at shown frame F) --frameshot=F:x.bmp (then quits).
+  Not yet: effect names, its own icon, launcher panel (+ the nuon-dome link, drop to install), show pad,
   packaging (firmware user-supplied). No CRT++ (the owner: the effects are trails already).
 - High resolution / 60 a second / widescreen (src/vlm2_hd.*, our code): the exact renderer keeps running at 176 x 120
   (all the state: bank, local memory, the quirks; 0.5 ms) and, with Ctx::hd set, each pixel routine also notes what
