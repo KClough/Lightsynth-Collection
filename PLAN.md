@@ -30,6 +30,42 @@ Not in the collection (yet):
   firmware loader + bank parser (vlm2core), renderer test harness (vlm2test --pairs). Next: CPU renderer routines
   5 / 7 / 6 bit-exact, then the programs + analysis, then a GPU renderer. CLAUDE.md "VLM-2 (Nuon)"; the working
   handoff (firmware-specific details) is Private\VLM2\HANDOFF.md.
+  2026-12-01: all 152 effects native and bit-exact (renderer, controller, beat, feed, kernel, frame loop); vlm2.exe
+  runs on the loopback in high resolution, 60 pictures a second and widescreen (src/vlm2_hd, commit 43dfe32).
+  Plans below ("VLM-2: next").
+
+## VLM-2: next (agreed 2026-12-01, in this order)
+1. GPU renderer for the HD picture (the CPU one keeps ~5 of 16 threads busy at 1280 x 720 / 60; a Steam Deck has
+   8 slower ones; 4K is capped at 1080 rows now).
+   - Keep on the CPU: the exact 176 x 120 renderer (all the state, 0.5 ms), controller, beat, feed, and the HdList
+     the routines note; the preview maths (Between: interpolation, MatPow, the step / hold rule) - it's per
+     command, cheap. Only the per-pixel replay (HdRenderer::Replay / Canvas::Draw) and Rgba move to the GPU.
+   - API: SDL3's GPU API (SDL_GPUDevice, as CRT++ in src/crt.cpp already uses with HLSL -> DXIL from
+     tools/build_shaders.py); D3D12 on Windows, Vulkan on the Deck / Linux (dxc -spirv for the same HLSL). Check
+     first what crt.cpp does for non-D3D backends and follow it.
+   - Canvas = float textures (RGBA16F at least; RGBA32F if 16F changes the look - the round-down to 8 bits is in
+     the shader anyway), three in turn + the preview target, as fb_[3] / view_ now. Each command = one draw:
+     feedback / warp / copy / texture / fill = a full-area quad whose pixel shader reads the previous frame
+     (another texture, so no read-write hazard); lines / discs = instanced quads (their bounding boxes) with the
+     capsule / disc maths in the shader, blending the target - they read the target pixel, so either draw them
+     with fixed-function blending (out = dst + (c - dst) * alpha fits SRC_ALPHA / ONE_MINUS_SRC_ALPHA, the disc's
+     colour + (dst - colour) * keep too) or ping-pong. Rounding (floor to 8 bits) can't be done by blending: round
+     in a final pass per frame (only the N501 frames round; previews don't) - check the frames stay identical to
+     the CPU renderer's within float noise.
+   - Textures (layer 1.2) and warp tables -> small textures / a storage buffer per frame (HdList side arrays).
+   - The diffusion (four taps spread by f (1 - f)), the "inside before shift" test, the 180-wide buffer, area Fit
+     for widescreen: port Canvas's code line by line into HLSL.
+   - Verification: vlm2test --gpu: the same commands through both renderers, per frame mean / max difference
+     (expect only float noise; any structure = a port bug), over the HD survey effects (logs\hdsurvey) at 20 and 60;
+     timing per frame. Keep the CPU renderer as reference and fallback (no GPU device / --hd-cpu).
+   - Then: 120 Hz (Preview takes any t already: 5 previews + the frame per 1/20 s) and no --hd-max cap by default.
+2. Collection integration: settings menu (src/menu.cpp: HD / 60 / widescreen / softening / resolution cap / auto
+   change / beat detection), effect names (as vlm_fx kNames, from contact sheets of all 152), launcher panel
+   (cover, history card, the nuon-dome link, drop nuon.zip on the window to install it - as Neon's dash.xex),
+   Lightshow (--showcase, show pad: right stick = VLM-2's stick), icon, packaging (firmware user-supplied, never
+   shipped).
+3. Open: an exact engine-vs-vlm2rec test from a full snapshot (start values, effect change - VLMChangeEffect
+   $805D8370 not read yet); auto change modes 1 / 2 untested against the N501.
 
 ## Shared pieces
 1. Music: Neon's analysis as one library (src/music.cpp: miniaudio WASAPI loopback, 2048 FFT, 20 log bands,
