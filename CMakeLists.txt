@@ -79,7 +79,7 @@ add_executable(vlm2test tools/vlm2test.cpp src/miniaudio_impl.cpp)
 target_include_directories(vlm2test PRIVATE third_party/miniaudio)
 target_link_libraries(vlm2test PRIVATE vlm2core)
 # vlm2.exe: VLM-2 native on the PC's music (the player supplies the N501 firmware).
-add_executable(vlm2 WIN32 src/vlm2_main.cpp)
+add_executable(vlm2 WIN32 src/vlm2_main.cpp res/vlm2.rc)
 target_link_libraries(vlm2 PRIVATE vlm2core lscommon)
 
 add_custom_target(synth8_cores ALL

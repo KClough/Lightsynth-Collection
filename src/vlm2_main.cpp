@@ -1,8 +1,9 @@
 // vlm2.exe: VLM-2 (Nuon, 2000) running natively (src/vlm2_engine) on the PC's music. Needs the player's Samsung
-// DVD-N501 firmware update (nuon.zip / NUON.CD) or a flash dump: --firmware=<file>, else nuon.zip / NUON.CD next to
-// the exe, in game\, or Private\VLM2\ up the tree.
+// DVD-N501 firmware update (the zip as downloaded, or the NUON.CD in it) or a flash dump: --firmware=<file>, else
+// nuon.zip / NUON.CD / any zip or .cd holding it next to the exe, in game\, or Private\VLM2\ up the tree.
 // Controls: left / right (d-pad, LB / RB) effect, up / down ten effects, Y / R random, Start / A auto change
-// (off / power / 30 s), left stick = VLM-2's stick, F11 fullscreen, Esc / Back quit.
+// (off / power / 30 s), X / B beat detection (off / RAQ 1 / RAQ 2), left stick = VLM-2's stick, F11 fullscreen,
+// Esc / Back quit.
 // Tests: --headless --frames=N --music=<file> --effect=E --shot=F:<bmp> (F = frame, 20 a second).
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
@@ -17,6 +18,7 @@
 
 #include "music.h"
 #include "vlm2_engine.h"
+#include "vlm2_firmware.h"
 #include "vlm2_state.h"
 
 namespace fs = std::filesystem;
@@ -42,6 +44,19 @@ fs::path FindFirmware() {
   for (const fs::path& d : {exe, exe / "game"})
     for (const char* n : names)
       if (fs::exists(d / n)) return d / n;
+  // any other zip / .cd beside it (a browser's "nuon (1).zip", another name): the first that holds the firmware
+  for (const fs::path& d : {exe, exe / "game"}) {
+    std::error_code ec;
+    for (auto& e : fs::directory_iterator(d, ec)) {
+      std::string ext = e.path().extension().string();
+      for (char& c : ext) c = char(tolower(c));
+      if (ext != ".zip" && ext != ".cd") continue;
+      if (fs::file_size(e.path(), ec) > 64u << 20) continue;
+      vlm2::Firmware fw;
+      std::string err;
+      if (vlm2::LoadFirmware(e.path(), fw, err)) return e.path();
+    }
+  }
   for (fs::path d = exe; !d.empty(); d = d.parent_path()) {
     for (const char* n : names)
       if (fs::exists(d / "Private" / "VLM2" / n)) return d / "Private" / "VLM2" / n;
@@ -154,6 +169,12 @@ int main(int argc, char** argv) {
     eng.SetAutoChange(auto_mode);
     say(kAutoNames[auto_mode]);
   };
+  auto cycle_raq = [&]() {  // as the N501's runner: off -> RAQ 1 -> RAQ 2 -> off
+    static const char* names[] = {"BEAT DETECTION OFF", "RAQ 1", "RAQ 2"};
+    const int m = (eng.BeatMode() + 1) % 3;
+    eng.SetBeatMode(m);
+    say(names[m]);
+  };
   if (loaded) show_effect();
 
   const uint64_t field_ns = SDL_NS_PER_SECOND / 60;
@@ -178,6 +199,7 @@ int main(int argc, char** argv) {
             case SDLK_DOWN: step(-10); break;
             case SDLK_R: case SDLK_SPACE: random(); break;
             case SDLK_A: case SDLK_RETURN: cycle_auto(); break;
+            case SDLK_B: cycle_raq(); break;
             case SDLK_F11: fullscreen = !fullscreen; SDL_SetWindowFullscreen(win, fullscreen); break;
             default: break;
           }
@@ -190,6 +212,7 @@ int main(int argc, char** argv) {
             case SDL_GAMEPAD_BUTTON_DPAD_DOWN: step(-10); break;
             case SDL_GAMEPAD_BUTTON_NORTH: random(); break;
             case SDL_GAMEPAD_BUTTON_START: case SDL_GAMEPAD_BUTTON_SOUTH: cycle_auto(); break;
+            case SDL_GAMEPAD_BUTTON_WEST: cycle_raq(); break;
             case SDL_GAMEPAD_BUTTON_BACK: run = false; break;
             default: break;
           }
@@ -224,8 +247,9 @@ int main(int argc, char** argv) {
     SDL_SetRenderDrawColor(ren, 255, 140, 220, 255);
     if (!loaded) {
       SDL_RenderDebugText(ren, 16, 220, "VLM-2 NEEDS THE SAMSUNG DVD-N501 FIRMWARE UPDATE");
-      SDL_RenderDebugText(ren, 16, 236, "PUT nuon.zip NEXT TO vlm2.exe");
-      SDL_RenderDebugText(ren, 16, 252, err.substr(0, 76).c_str());
+      SDL_RenderDebugText(ren, 16, 236, "DOWNLOAD IT FROM www.nuon-dome.com/n501firmware.html");
+      SDL_RenderDebugText(ren, 16, 252, "AND PUT THE ZIP NEXT TO vlm2.exe (NO NEED TO UNZIP IT)");
+      SDL_RenderDebugText(ren, 16, 268, err.substr(0, 76).c_str());
     } else if (t < toast_until) {
       SDL_RenderDebugText(ren, 16, 456, toast.c_str());
     }

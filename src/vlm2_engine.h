@@ -26,6 +26,9 @@ class Engine {
   void SetEffect(int e);
   void SetAutoChange(int mode) { beat_.mode = mode; }  // 0 manual, 1 on the music's power, 2 every 30 s
   void SetStick(int x, int y) { stick_x_ = x; stick_y_ = y; }  // -128..127
+  // Beat detection (parameter 5, the player's RAQ): 0 off, 1 RAQ 1 (channel A), 2 RAQ 2 (B, VLMInit's default)
+  void SetBeatMode(int m) { ctl_.beat_mode = uint32_t(m & 3); }
+  int BeatMode() const { return int(ctl_.beat_mode); }
 
   // Music as it arrives: 16-bit stereo interleaved at `rate` (the feed takes rate / 60 frames a field).
   void Push(const int16_t* lr, size_t frames) { feed_.Push(lr, frames); }

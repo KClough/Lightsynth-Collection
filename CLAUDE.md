@@ -374,11 +374,16 @@ Edit / Write tools: Python edit scripts in shell heredocs have turned "\n" in C+
   shape routines drew nothing (effects 0-3 black). vlm2test --diff=<.vst> --firmware= = a recorded header and
   descriptor against the stored bank. Not yet verified exactly against vlm2rec (other start values, effect change).
 - build\vlm2.exe (src/vlm2_main.cpp, first cut): SDL window 4:3, music.cpp loopback -> PullStereo 800 frames at 48 kHz
-  per 60 Hz field, a random effect at start. Firmware: --firmware=, else nuon.zip / NUON.CD next to the exe, game\,
-  or Private\VLM2\ up the tree; without one it says what's needed. Keys: left / right effect, up / down +-10, R /
-  Space random, A / Enter auto change (off / music / 30 s), F11, Esc; pad: d-pad, LB / RB, Y random, A / Start
-  auto, left stick = VLM-2's stick, Back quits. Tests: --headless --frames=N --music= --effect=E --shot=F:x.bmp.
-  Not yet: settings menu / CRT++ / readout names, launcher panel, show pad, packaging (firmware user-supplied).
+  per 60 Hz field, a random effect at start. Firmware: --firmware=, else nuon.zip / NUON.CD / any zip or .cd holding
+  it (read straight from the zip, as downloaded from www.nuon-dome.com/n501firmware.html) next to the exe or in
+  game\, or Private\VLM2\ up the tree; without one the window says what to get and where to put it. Icon / version:
+  res\vlm2.rc (the VLM's icon for now; without them Defender's ML flagged the bare exe, DefenseEvasion.A!ml).
+  Keys: left / right effect, up / down +-10, R / Space random, A / Enter auto change (off / music / 30 s), B beat
+  detection (off / RAQ 1 / RAQ 2; starts RAQ 2, as VLMInit), F11, Esc; pad: d-pad, LB / RB, Y random, X beat
+  detection, A / Start auto, left stick = VLM-2's stick (parameters 1 / 2, -128..127, up +), Back quits.
+  Tests: --headless --frames=N --music= --effect=E --shot=F:x.bmp.
+  Not yet: settings menu / names, its own icon, launcher panel (+ the nuon-dome link, drop to install), show pad,
+  packaging (firmware user-supplied). No CRT++ (the owner: the effects are trails already).
 
 ## The 8-bit light synths (psychedelia.exe / colourspace.exe)
 - src/synth8_main.cpp: one program, the title from its file name (one object library synth8, two targets with
