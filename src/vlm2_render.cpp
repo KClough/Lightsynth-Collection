@@ -3,10 +3,20 @@
 #include "vlm2_render.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
+
+#include "vlm2_hd.h"
 
 namespace vlm2 {
 namespace {
+
+// ---- notes for the HD renderer (vlm2_hd.h)
+constexpr double k16 = 1.0 / 65536;
+HdPx Hd(uint32_t w) { return HdLoad(w); }
+void Note(Ctx& ctx, HdCmd&& c) {
+  if (ctx.hd) ctx.hd->cmds.push_back(std::move(c));
+}
 
 // ---- MPE arithmetic
 int32_t Mul(int32_t a, int32_t b, int shift) { return int32_t((int64_t(a) * int64_t(b)) >> shift); }
@@ -162,6 +172,7 @@ void Feedback(Ctx& ctx, const Frame& src, const Frame& dst) {
   const int32_t ymin = int32_t(yr << 16), ymax = int32_t(yr >> 16 << 16);
   const int32_t vcx = Mul(int32_t(geo >> 16), int32_t(w[0]), 16);
   const int32_t vcy = Mul(int32_t(geo & 0xFFFF), int32_t(w[0] << 16), 16);
+  const int32_t box_x = x0 + vcx, box_y = y0 + vcy, box_w = wd, box_h = ht;  // before the clip (HD)
   {
     const int32_t ax = x0 + vcx, ay = y0 + vcy;
     if (ax - xmax >= 0 || ay - ymax >= 0) return;
@@ -185,6 +196,23 @@ void Feedback(Ctx& ctx, const Frame& src, const Frame& dst) {
   const Px fade = Load(m.U32(kRec + 0x2C));
   const int16_t decay = int16_t(w[7] >> 16);
   const int32_t hx = bw >> 1, hy = bh >> 1;
+  if (ctx.hd) {
+    HdFeedback f;
+    const uint8_t edges = uint8_t((box_x <= xmin) | (box_x + box_w >= xmax - 0x10000) << 1 | (box_y <= ymin) << 2 |
+                                  (box_y + box_h >= ymax - 0x10000) << 3);
+    f.area = {float(box_x * k16 - 0.5), float(box_y * k16 - 0.5), float((box_x + box_w) * k16 - 0.5),
+              float((box_y + box_h) * k16 - 0.5), edges};
+    f.ox = double((vcx + x0) >> 16);
+    f.oy = double((vcy + y0) >> 16);
+    f.u0 = (double(u) + shx) * k16 + hx;
+    f.v0 = (double(v) + shy) * k16 + hy;
+    f.dux = dux * k16; f.duy = duy * k16; f.dvx = dvx * k16; f.dvy = dvy * k16;
+    f.shx = shx * k16; f.shy = shy * k16;
+    f.fade = Hd(m.U32(kRec + 0x2C));
+    f.edge = Hd(edge);
+    f.decay = float(decay) / 16384.f;
+    Note(ctx, f);
+  }
   int32_t wr = W, sxo = x0;
   for (;;) {  // strips of n columns
     int32_t bu = u, bv = v, by = y0;
@@ -271,6 +299,18 @@ bool Clip(const Local& m, Area* a) {
   return true;
 }
 
+// An area for the HD renderer: its pixels' edges (w / h rounded up to whole blocks of bw / bh), and which view edges
+// it reached.
+HdArea AreaOf(const Local& m, const Area& a, int bw = 1, int bh = 1) {
+  const uint32_t rows = m.U32(0x20100034), cols = m.U32(0x20100030);
+  const int32_t ylast = int32_t(rows >> 16), yfirst = int32_t(rows & 0xFFFF);
+  const int32_t xlast = int32_t(cols >> 16), xfirst = int32_t(cols & 0xFFFF);
+  const int32_t w = (a.w + bw - 1) / bw * bw, h = (a.h + bh - 1) / bh * bh;
+  const uint8_t edges = uint8_t((a.x <= xfirst) | (a.x + a.w >= xlast) << 1 | (a.y <= yfirst) << 2 |
+                                (a.y + a.h >= ylast) << 3);
+  return {float(a.x) - 0.5f, float(a.y) - 0.5f, float(a.x + w) - 0.5f, float(a.y + h) - 0.5f, edges};
+}
+
 // Bilinear from four pixels and the 14-bit fractions, as the overlays' pixel loops do it (2.14 halves, wrapping).
 Px Bilinear(const Px& p00, const Px& p10, const Px& p01, const Px& p11, int32_t fu, int32_t fv) {
   Px o;
@@ -325,6 +365,19 @@ void LayerTexture(Ctx& ctx, const Frame& dst) {
       a += sgn * da; b += sgn * db;
     }
   }
+  if (ctx.hd) {
+    HdTexture f;
+    f.area = AreaOf(m, ar);
+    f.ox = ar.x; f.oy = ar.y;
+    f.u0 = u; f.v0 = v; f.a = a; f.b = b; f.da = da; f.db = db; f.ra = ra; f.rb = rb; f.rda = rda; f.rdb = rdb;
+    HdTex& t = ctx.hd->textures.emplace_back();
+    for (uint32_t i = 0; i < 256; ++i) {
+      t[i] = Hd(m.U32(kTexture + 4 * i));
+      t[i].pad = t[i].c[0] / 16384.f;  // the key
+    }
+    f.tex = uint32_t(ctx.hd->textures.size() - 1);
+    Note(ctx, f);
+  }
   for (int32_t row = 0; row < ar.h; ++row) {
     int32_t pu = u, pv = v, pa = a, pb = b;
     for (int32_t x = 0; x < ar.w; x += 64) {
@@ -364,6 +417,10 @@ void LayerCopy(Ctx& ctx, const Frame& src, const Frame& dst) {
   const int32_t dx = int32_t(off >> 16), dy = int32_t(off & 0xFFFF);
   const Px c = Load(m.U32(kRec + 0xC));
   const int32_t k = int32_t(m.U32(kRec + 0x10)) >> 16;
+  if (ctx.hd) {  // the DMA's 11-bit coordinates as a signed move
+    auto s11 = [](int32_t v) { v &= 0x7FF; return float(v >= 0x400 ? v - 0x800 : v); };
+    Note(ctx, HdCopy{AreaOf(m, ar), s11(dx), s11(dy), Hd(m.U32(kRec + 0xC)), float(k) / 16384.f});
+  }
   for (int32_t y = ar.y; y < ar.y + ar.h; ++y)
     for (int32_t x = ar.x; x < ar.x + ar.w; ++x) {
       const uint32_t sx = uint32_t(x + dx) & 0x7FF, sy = uint32_t(y + dy) & 0x7FF;
@@ -388,6 +445,7 @@ void LayerFill(Ctx& ctx, const Frame& dst) {
     Area ar;
     if (!Clip(m, &ar)) return;
     const uint32_t colour = m.U32(kRec + 8);
+    Note(ctx, HdFill{AreaOf(m, ar, 8, 4), Hd(colour)});
     for (int32_t by = 0; by < ar.h; by += 4)
       for (int32_t bx = 0; bx < ar.w; bx += 8)
         for (int32_t j = 0; j < 4; ++j)
@@ -653,6 +711,18 @@ void Segment(Ctx& ctx, const Frame& dst, uint32_t wa, uint32_t wb) {
   r10 += 0x10000;
   m.Set(0x20100C20, uint32_t(o.x0));
   m.Set(0x20100C24, uint32_t(o.y0));
+  if (ctx.hd) {
+    HdLine f;  // in the stream's order (the top end first was ours)
+    const int32_t ax = swapped ? o.x1 : o.x0, ay = swapped ? o.y1 : o.y0;
+    const int32_t bx = swapped ? o.x0 : o.x1, by = swapped ? o.y0 : o.y1;
+    f.ax = ax * k16; f.ay = ay * k16; f.bx = bx * k16; f.by = by * k16;
+    f.pen = o.pen * k16;
+    f.k = std::ldexp(double(o.k), -43);
+    for (int c = 0; c < 3; ++c) { f.ca.c[c] = c1.c[c]; f.cb.c[c] = c2.c[c]; }
+    f.ca.pad = c1.c[3];  // the fourth byte << 8 (alpha)
+    f.cb.pad = c2.c[3];
+    Note(ctx, f);
+  }
   // bands
   const int32_t per = int32_t(m.U32(0x20100020)), stride = int32_t(m.U32(0x20100024));
   const int32_t idx = int32_t(m.U32(0x2010018C));
@@ -1413,6 +1483,14 @@ void Dot(DotCtx& dc, int32_t bx, int32_t by) {
   r4 = Mul(int32_t(g >> 16), r4, 16) - (r6 >> 1);
   r5 = Mul(int32_t(g & 0xFFFF), r5, 16) - (r7 >> 1);
   const int32_t c30[4] = {r4, r5, r6, r7};
+  if (dc.ctx.hd) {
+    const int32_t half = int32_t(uint32_t(r6) >> 1), rr = Mul(half, int32_t(uint32_t(r7) >> 1), 16);
+    if (rr > 0) {
+      const int32_t inv = RecipLs(m, rr, 16, 30);
+      Note(dc.ctx, HdDisc{(r4 + half) * k16, (r5 + half) * k16, rr * k16,
+                          std::ldexp(double(inv) * double(dc.intensity), -60), Hd(m.U32(0x20100C50))});
+    }
+  }
   const uint32_t cols = m.U32(0x20100030), rows = m.U32(0x20100034);
   const int32_t r20 = int32_t((cols & 0xFFFF) << 16), r21 = int32_t((cols >> 16) << 16);
   const int32_t r22 = int32_t((rows & 0xFFFF) << 16), r23 = int32_t((rows >> 16) << 16);
@@ -1820,6 +1898,20 @@ void Warp(Ctx& ctx, const Frame& src, const Frame& dst) {
   const int32_t r30 = Mul(sx, int32_t(m.U32(kRec + 0x10)), 8), r31 = Mul(sy, int32_t(m.U32(kRec + 0x14)), 8);
   const int32_t k = int32_t(m.U32(kRec + 8)) >> 16;
   const uint32_t cols = m.U32(0x20100030) >> 18 << 3, rows = m.U32(0x20100034) >> 18 << 3;
+  if (ctx.hd) {
+    HdWarp f;
+    f.area = AreaOf(m, ar);
+    f.p0 = (double(int32_t(m.U32(kRec + 0x18))) - 2.0 * r30) * k16;
+    f.dp = r30 * k16;
+    f.q0 = (double(int32_t(m.U32(kRec + 0x1C))) - 2.0 * r31) * k16;
+    f.dq = r31 * k16;
+    HdTable& t = ctx.hd->tables.emplace_back();
+    for (uint32_t i = 0; i < 64; ++i) t[i] = float(int32_t(m.U32(kWarpSine + 4 * i)) * k16);
+    f.table = uint32_t(ctx.hd->tables.size() - 1);
+    f.colour = Hd(m.U32(kRec + 0xC));
+    f.k = float(k) / 16384.f;
+    Note(ctx, f);
+  }
   for (int32_t by = 0; by < ar.h; by += 4) {
     const int32_t bh = std::min(4, ar.h - by), y = ar.y + by;
     for (int32_t bx = 0; bx < ar.w; bx += 4) {
@@ -1935,6 +2027,14 @@ struct DiscSet {
     x = Mul(int32_t(g >> 16), x, 16) - (s6 >> 1);
     y = Mul(int32_t(g & 0xFFFF), y, 16) - (s7 >> 1);
     const int32_t c[4] = {x, y, s6, s7};
+    if (ctx->hd) {
+      const int32_t half = int32_t(uint32_t(s6) >> 1), rr = Mul(half, int32_t(uint32_t(s7) >> 1), 16);
+      if (rr > 0) {
+        const int32_t inv = RecipLs(ctx->m, rr, 16, 30);
+        Note(*ctx, HdDisc{(x + half) * k16, (y + half) * k16, rr * k16, std::ldexp(double(inv) * double(k), -60),
+                          Hd(ctx->m.U32(kDiscColour))});
+      }
+    }
     auto tr = [](int32_t v) { return int32_t(uint32_t(v) & 0xFFFF0000u); };
     const int32_t xt = tr(x), yt = tr(y), bottom = yt + tr(s7), right = xt + tr(s6);
     int32_t top = band_top, bot = band_bot;

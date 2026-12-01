@@ -79,7 +79,16 @@ bool Engine::Field() {
     SetEffect(beat_.change_to);
     beat_.change_to = -1;
   }
-  if (field_ % 3) return false;
+  hd_fresh_ = false;
+  if (field_ % 3) {
+    // between frames: the HD preview two thirds of the way, then the frame itself
+    if (hd_ && hd_steps_ > 1 && !list_.cmds.empty()) {
+      if (++phase_ == 1) hd_->Preview(prev_list_, list_, 2.0 / 3);
+      else hd_->Render(list_);
+      hd_fresh_ = true;
+    }
+    return false;
+  }
 
   // VLMTick: the controller on the last tick's samples, then the new window in
   const auto& fx = bank_.effects[size_t(effect_)];
@@ -108,7 +117,17 @@ bool Engine::Field() {
   job.window_hi = window_be_;
   job.src = Frame{fb_[shown_].data(), kFbW};
   job.dst = Frame{fb_[dst].data(), kFbW};
+  std::swap(prev_list_, list_);  // previews go from the last frame's commands to these
+  list_.Clear();
+  ctx_.hd = hd_ ? &list_ : nullptr;
   RunJob(ctx_, job);
+  ctx_.hd = nullptr;
+  if (hd_) {
+    phase_ = 0;
+    if (hd_steps_ > 1) hd_->Preview(prev_list_, list_, 1.0 / 3);  // the frame itself two fields on
+    else hd_->Render(list_);
+    hd_fresh_ = true;
+  }
   shown_ = dst;
   return true;
 }

@@ -847,13 +847,25 @@ static void SaveRgbBmp(const fs::path& path, const uint8_t* rgb, int w, int h) {
   if (FILE* fp = _wfopen(path.c_str(), L"wb")) { fwrite(f.data(), 1, f.size(), fp); fclose(fp); }
 }
 static int EngineTest(const fs::path& firmware, const fs::path& music, int effect, double seconds, int every,
-                      const fs::path& out) {
+                      const fs::path& out, int hd_w, int hd_h, double hd_aspect) {
   std::vector<int16_t> pcm;
   if (!LoadMusic48k(music, pcm)) { fprintf(stderr, "vlm2test: can't decode %s\n", music.u8string().c_str()); return 1; }
   vlm2::Engine eng;
   std::string err;
   if (!eng.Load(firmware, err)) { fprintf(stderr, "engine: %s\n", err.c_str()); return 1; }
   eng.SetEffect(effect);
+  vlm2::HdRenderer hd;
+  std::vector<uint8_t> hd_rgba, hd_rgb;
+  double hd_ms = 0;
+  size_t hd_cmds = 0;
+  if (hd_w > 0) {
+    hd.Configure(hd_w, hd_h, hd_aspect);
+    if (getenv("VLM2_SHARP")) hd.SetDiffuse(false);
+    const char* steps = getenv("VLM2_HD_STEPS");
+    eng.SetHd(&hd, steps ? atoi(steps) : 1);
+    hd_rgba.resize(size_t(hd.Width()) * hd.Height() * 4);
+    hd_rgb.resize(size_t(hd.Width()) * hd.Height() * 3);
+  }
   if (!out.empty()) fs::create_directories(out);
   const size_t frames = pcm.size() / 2, per = 800;
   const int fields = int(seconds * 60);
@@ -864,7 +876,27 @@ static int EngineTest(const fs::path& firmware, const fs::path& music, int effec
   for (int f = 0; f < fields; ++f) {
     const size_t at = (size_t(f) * per) % frames;
     eng.Push(&pcm[at * 2], (std::min)(per, frames - at));
-    if (!eng.Field()) continue;
+    LARGE_INTEGER q0, q1, qf;
+    QueryPerformanceCounter(&q0);
+    const bool job = eng.Field();
+    QueryPerformanceCounter(&q1);
+    QueryPerformanceFrequency(&qf);
+    hd_ms += double(q1.QuadPart - q0.QuadPart) * 1000.0 / double(qf.QuadPart);
+    // VLM2_CLIP=a:b - every HD frame of fields a .. b-1 (clip_<field>.bmp)
+    if (const char* clip = getenv("VLM2_CLIP"); clip && hd_w > 0 && eng.HdFresh() && !out.empty()) {
+      int a = 0, b = 0;
+      sscanf(clip, "%d:%d", &a, &b);
+      if (f >= a && f < b) {
+        hd.Rgba(hd_rgba.data(), hd.Width() * 4);
+        for (size_t i = 0, n = size_t(hd.Width()) * hd.Height(); i < n; ++i)
+          for (int k = 0; k < 3; ++k) hd_rgb[i * 3 + k] = hd_rgba[i * 4 + k];
+        char name[64];
+        snprintf(name, sizeof name, "clip_%05d.bmp", f);
+        SaveRgbBmp(out / name, hd_rgb.data(), hd.Width(), hd.Height());
+      }
+    }
+    if (!job) continue;
+    hd_cmds += eng.Commands().cmds.size();
     ++made;
     if (getenv("VLM2_AUDIO") && made % 20 == 0) {
       const int32_t* a = eng.Audio();
@@ -885,8 +917,36 @@ static int EngineTest(const fs::path& firmware, const fs::path& music, int effec
       char name[64];
       snprintf(name, sizeof name, "e%03d_%05d.bmp", eng.Effect(), made);
       SaveRgbBmp(out / name, rgb.data(), vlm2::kViewW, vlm2::kViewH);
+      if (hd_w > 0) {
+        hd.Rgba(hd_rgba.data(), hd.Width() * 4);
+        for (size_t i = 0, n = size_t(hd.Width()) * hd.Height(); i < n; ++i)
+          for (int k = 0; k < 3; ++k) hd_rgb[i * 3 + k] = hd_rgba[i * 4 + k];
+        snprintf(name, sizeof name, "e%03d_%05d_hd.bmp", eng.Effect(), made);
+        SaveRgbBmp(out / name, hd_rgb.data(), hd.Width(), hd.Height());
+      }
     }
   }
+  if (getenv("VLM2_HDLIST")) {  // the last frame's HD commands
+    static const char* kinds[] = {"feedback", "warp", "copy", "texture", "fill", "line", "disc"};
+    for (const vlm2::HdCmd& c : eng.Commands().cmds) {
+      printf("%-8s", kinds[c.index()]);
+      std::visit([](const auto& k) {
+        if constexpr (requires { k.area; })
+          printf(" area %.1f,%.1f - %.1f,%.1f edges %x", k.area.x0, k.area.y0, k.area.x1, k.area.y1, k.area.edges);
+        if constexpr (requires { k.pen; })
+          printf(" %.1f,%.1f - %.1f,%.1f pen %.1f k %.3g a %.0f %.0f %.0f %.0f b %.0f %.0f %.0f %.0f", k.ax, k.ay, k.bx,
+                 k.by, k.pen, k.k, k.ca.c[0], k.ca.c[1], k.ca.c[2], k.ca.c[3], k.cb.c[0], k.cb.c[1], k.cb.c[2],
+                 k.cb.c[3]);
+        if constexpr (requires { k.rr; }) printf(" %.1f,%.1f r %.1f centre keep %.3f colour %.0f %.0f %.0f", k.cx, k.cy, std::sqrt(k.rr), 1 - k.kk * k.rr, k.colour.c[0], k.colour.c[1], k.colour.c[2]);
+        if constexpr (requires { k.dux; })
+          printf(" o %.0f,%.0f src %.2f,%.2f d %.4f %.4f %.4f %.4f sh %.2f,%.2f decay %.3f", k.ox, k.oy, k.u0, k.v0,
+                 k.dux, k.duy, k.dvx, k.dvy, k.shx, k.shy, k.decay);
+      }, c);
+      printf("\n");
+    }
+  }
+  if (made) printf("engine: %.2f ms a frame (job%s), %.1f HD commands a frame\n", hd_ms / made,
+                   hd_w > 0 ? " + HD" : "", double(hd_cmds) / made);
   printf("engine: %d frames of effect %d in %lu ms, last frame mean level %.1f\n", made, eng.Effect(),
          GetTickCount() - t0, lum);
   return made ? 0 : 1;
@@ -912,7 +972,8 @@ static int DiffState(const fs::path& vst, const vlm2::Firmware& fw, const vlm2::
 int main(int argc, char** argv) {
   std::string diff, firmware, pairs, records, chain, out, mpe3, vbeat, feed, music, native, v;
   bool list = false, engine = false;
-  int effect = 0, every = 20;
+  int effect = 0, every = 20, hd_w = 0, hd_h = 0;
+  double hd_aspect = 4.0 / 3.0;
   double seconds = 10;
   int routine = -1;
   for (int i = 1; i < argc; ++i) {
@@ -929,6 +990,10 @@ int main(int argc, char** argv) {
     else if (Arg(argv[i], "--native", v)) native = v;
     else if (Arg(argv[i], "--music", v)) music = v;
     else if (Arg(argv[i], "--engine", v)) engine = true;
+    else if (Arg(argv[i], "--hd", v)) {  // --hd=WxH[:aspect]
+      sscanf(v.c_str(), "%dx%d", &hd_w, &hd_h);
+      if (const size_t c = v.find(':'); c != std::string::npos) hd_aspect = atof(v.c_str() + c + 1);
+    }
     else if (Arg(argv[i], "--diff", v)) diff = v;
     else if (Arg(argv[i], "--effect", v)) effect = atoi(v.c_str());
     else if (Arg(argv[i], "--seconds", v)) seconds = atof(v.c_str());
@@ -936,7 +1001,7 @@ int main(int argc, char** argv) {
     else { fprintf(stderr, "vlm2test: unknown option %s\n", argv[i]); return 2; }
   }
   if (engine) return EngineTest(fs::u8path(firmware), fs::u8path(music), effect, seconds, every,
-                                out.empty() ? fs::path() : fs::u8path(out));
+                                out.empty() ? fs::path() : fs::u8path(out), hd_w, hd_h, hd_aspect);
   if (!pairs.empty()) return Pairs(fs::u8path(pairs));
   if (!vbeat.empty()) return Vbeat(fs::u8path(vbeat));
   if (!native.empty()) return Native(fs::u8path(native));

@@ -373,17 +373,53 @@ Edit / Write tools: Python edit scripts in shell heredocs have turned "\n" in C+
   +0x34 area 175 x 119, +0x3C centre 7FEF7FEF, +0x44 window address; same in every recording) - without it the
   shape routines drew nothing (effects 0-3 black). vlm2test --diff=<.vst> --firmware= = a recorded header and
   descriptor against the stored bank. Not yet verified exactly against vlm2rec (other start values, effect change).
-- build\vlm2.exe (src/vlm2_main.cpp, first cut): SDL window 4:3, music.cpp loopback -> PullStereo 800 frames at 48 kHz
-  per 60 Hz field, a random effect at start. Firmware: --firmware=, else nuon.zip / NUON.CD / any zip or .cd holding
+- build\vlm2.exe (src/vlm2_main.cpp, first cut): SDL window (1280 x 720), music.cpp loopback -> PullStereo 800
+  frames at 48 kHz per 60 Hz field, a random effect at start. HD by default: the canvas = the picture's size on
+  screen (rows capped by --hd-max, default 1080), 60 a second (--fps=20), widescreen = the window's aspect (--wide=0);
+  keys H HD / the N501's pixels, D softening, F 60 / 20, W widescreen / 4:3. A resize resamples the picture. Firmware: --firmware=, else nuon.zip / NUON.CD / any zip or .cd holding
   it (read straight from the zip, as downloaded from www.nuon-dome.com/n501firmware.html) next to the exe or in
   game\, or Private\VLM2\ up the tree; without one the window says what to get and where to put it. Icon / version:
   res\vlm2.rc (the VLM's icon for now; without them Defender's ML flagged the bare exe, DefenseEvasion.A!ml).
   Keys: left / right effect, up / down +-10, R / Space random, A / Enter auto change (off / music / 30 s), B beat
   detection (off / RAQ 1 / RAQ 2; starts RAQ 2, as VLMInit), F11, Esc; pad: d-pad, LB / RB, Y random, X beat
   detection, A / Start auto, left stick = VLM-2's stick (parameters 1 / 2, -128..127, up +), Back quits.
-  Tests: --headless --frames=N --music= --effect=E --shot=F:x.bmp.
+  Tests: --headless --frames=N --music= --effect=E --shot=F:x.bmp [--hd=WxH].
   Not yet: settings menu / names, its own icon, launcher panel (+ the nuon-dome link, drop to install), show pad,
   packaging (firmware user-supplied). No CRT++ (the owner: the effects are trails already).
+- High resolution / 60 a second / widescreen (src/vlm2_hd.*, our code): the exact renderer keeps running at 176 x 120
+  (all the state: bank, local memory, the quirks; 0.5 ms) and, with Ctx::hd set, each pixel routine also notes what
+  it drew as a resolution-free command (HdCmd: feedback map, warp, layer copy / texture / fill, soft line, soft disc;
+  textures and warp tables out of line in HdList). HdRenderer replays them on its own canvas in floats, SSE2, on a
+  thread pool (row bands; ~6 ms a frame at 1440 x 1080 on 16 threads). What makes it look like the N501:
+  (1) stores round down to 8 bits as the N501's (Put: floor(v / 64) * 64) - without it trails come out lighter and
+  more purple (the round-down darkens and greens every frame); (2) the N501's bilinear sample at 176 x 120 blurs a
+  little every frame (variance f (1 - f) a step, f = frac(source - output)): Diffused() spreads four taps by that
+  much in view units, less our own bilinear's - without it trails stay sharp and blobby (104, 107, 129); (3) the
+  feedback's "inside" test is on the source before the record's shift and the buffer is 180 wide (4 columns past
+  the view: border bars drawn there are what a zoom out pulls in - 7, 49), a read past the canvas continues its
+  edge; (4) areas that reach (within a pixel) both view edges stretch to the canvas, one edge: move out with it
+  (border bars in widescreen); (5) lines in the stream's order (end a, end b, each with its colour; top / bottom and
+  the colour's span position derived when drawn) - top-first order swaps between frames.
+  60 a second (Engine::SetHd(r, 3)): the N501's frames are rendered as at 20 (Render; two fields after the N501
+  would show them - checked pixel-identical to 20 a second); the two fields between show HdRenderer::Preview(prev,
+  cur, t = 1/3, 2/3): from the newest frame, what moves the picture moves a fraction t (feedback map A^t about its
+  fixed point - MatPow through the eigenvalues, decay^t, softening by t; warp amplitude t; copy shift t) and what
+  paints (lines, discs, fills, textures) paints whole at shapes / colours t of the way from the last frame's
+  (interpolated in pairs: k pen and pen, kk rr and r - not k and pen apart; line ends paired by distance). Previews
+  never feed back. Feedbacks that step rather than move are held (the newest frame as it is, only the paint moves):
+  a negative decay (colours flipped about the fade each frame: 8, 48, 92-101, 125, 147, 148 - decay -1.859) and big
+  turns (94-99: -60 deg + zoom 1.66, a six-way kaleidoscope that stands still at 20 a second; 123-131 sweep their
+  turn up to 160 deg). The share of the move a preview shows fades from all at a 20 deg turn a frame to none at 45
+  (kSmoothTurn / kStepTurn) so a sweeping turn doesn't switch mode. Part of such a step twisted the picture back and
+  forth and flashed inverted colours (the owner saw it in 94-100: the T3K level 3 "kaleidoscope" was the same kind
+  of bug - a step's angle split across presents). The N501 frames themselves were right all along (bit-exact). Tried first and dropped: three chained sub-steps with roots (zoom^(1/3), every keep^(1/3)) - the
+  draws interleaved with the decay settle at other levels (dimmer lines, other colours) and overshoots (keep < 0) have
+  no real root. Widescreen: Configure(w, h, aspect) - the canvas reaches past the view left and right
+  (176 * aspect / (4/3) view pixels); corners whose source left the buffer show the edge colour, as the N501's own.
+  Tests: vlm2test --engine ... --hd=WxH[:aspect] (BMPs e<fx>_<frame>_hd.bmp beside the native ones; timing line),
+  VLM2_HD_STEPS=3 (60 a second), VLM2_CLIP=a:b (every HD picture of fields a..b-1 -> clip_<field>.bmp),
+  VLM2_HDLIST=1 (the last frame's commands), VLM2_HD_PROFILE=1 (ms per command kind, one thread), VLM2_HD_THREADS=n,
+  VLM2_SHARP=1 (no softening), VLM2_NO_LERP=1. Next: a GPU renderer (the CPU one keeps ~5 cores busy at 720p / 60).
 
 ## The 8-bit light synths (psychedelia.exe / colourspace.exe)
 - src/synth8_main.cpp: one program, the title from its file name (one object library synth8, two targets with

@@ -8,6 +8,8 @@
 
 namespace vlm2 {
 
+struct HdList;  // vlm2_hd.h
+
 struct Local {
   uint8_t b[0x1000] = {};  // big-endian, as on the MPE
   uint32_t U32(uint32_t addr) const {
@@ -38,6 +40,8 @@ struct Ctx {
   // The sample window's second half (0x200 bytes, big-endian) for routines that DMA it mid-way (7.1 after its ring);
   // null = leave local memory as it is (the per-record tests: it's already there).
   const uint8_t* window_hi = nullptr;
+  // Set: the pixel routines also note what they draw, resolution-free, for the HD renderer (vlm2_hd.h).
+  HdList* hd = nullptr;
 };
 
 // Record type 0030, routine 5: the feedback. The record is at $20100080; src = the previous frame.

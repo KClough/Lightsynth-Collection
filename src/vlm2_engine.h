@@ -14,6 +14,7 @@
 #include "vlm2_control.h"
 #include "vlm2_feed.h"
 #include "vlm2_firmware.h"
+#include "vlm2_hd.h"
 #include "vlm2_render.h"
 
 namespace vlm2 {
@@ -34,6 +35,17 @@ class Engine {
   void Push(const int16_t* lr, size_t frames) { feed_.Push(lr, frames); }
   // One video field; returns true when it finished a frame (Picture() is new).
   bool Field();
+  // An HD renderer to draw each frame too (null: none). `steps` 1: one HD picture per N501 frame (20 a second);
+  // 3: one every field (60 a second) - previews a third and two thirds of the way to each frame
+  // (HdRenderer::Preview), then the frame itself, two fields after the N501 would show it. HdFresh(): Field() made a
+  // new HD picture.
+  void SetHd(HdRenderer* r, int steps = 1) {
+    hd_ = r;
+    hd_steps_ = steps == 3 ? 3 : 1;
+  }
+  bool HdFresh() const { return hd_fresh_; }
+  int HdSteps() const { return hd_steps_; }
+  const HdList& Commands() const { return list_; }  // the last frame's, when an HD renderer is set
 
   // The newest finished frame: kViewW x kViewH, 32bpp YCrCb words (bytes Y Cr Cb -), kFbW pixels a row.
   const uint8_t* Picture() const { return fb_[shown_].data(); }
@@ -54,6 +66,10 @@ class Engine {
   Feed feed_;
   Feed::Field last_{};
   Ctx ctx_;
+  HdRenderer* hd_ = nullptr;
+  HdList list_, prev_list_;
+  int hd_steps_ = 1, phase_ = 0;
+  bool hd_fresh_ = false;
   std::vector<uint8_t> fb_[3];
   int shown_ = 0, effect_ = 0, stick_x_ = 0, stick_y_ = 0;
   uint32_t field_ = 0, frame_ = 0, rng_ = 0x2545F491;
