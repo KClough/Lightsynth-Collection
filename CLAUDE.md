@@ -70,8 +70,9 @@ Edit / Write tools: Python edit scripts in shell heredocs have turned "\n" in C+
   entry ("Add to Steam", or "Steam library art" once it is in Steam; not shown without Steam, nor on the Deck before
   it is in Steam) and the key S. Not in Steam yet: Steam running -> "choose it again" within 6 s, then steam.exe
   -shutdown, the entry "Lightsynth Collection" + art written, Steam started again. In Steam already (always on the
-  Deck): the art only. Art: tools/steam_art.py -> Art\steam\ (capsule 600x900, wide 920x430, hero 1920x620, logo,
-  icon_256); the package copies it to steam_art\. Tests: --steam-button, LAUNCHER_NO_REGISTRY=1 +
+  Deck): the art only. Art: tools/steam_art.py -> Art\steam\ (capsule 600x900: the seven panels in rows of 2 / 3 /
+  2; wide 920x430: in a row; hero 1920x620: the carousel, the middle one largest; logo, icon_256); the package copies
+  it to steam_art\. Tests: --steam-button, LAUNCHER_NO_REGISTRY=1 +
   STEAM_COMPAT_CLIENT_INSTALL_PATH=<fake root with userdata\<id>\config\localconfig.vdf> +
   LAUNCHER_STEAM_NOT_RUNNING=1 (never closes a real Steam), LAUNCHER_FAKE_WINE=1.
 - ALSO BY LLAMASOFT: the last panel (id "more"; no card / manual; IsSynth() keeps it and "show" out of the synth
@@ -109,21 +110,21 @@ Edit / Write tools: Python edit scripts in shell heredocs have turned "\n" in C+
   licenses\, userdata\), VLM-2\ (vlm2.exe, game\ with Private\VLM2\nuon.zip in the local copy only, licenses\ + 
   VLM2-Nuon-MIT.txt + miniz-LICENSE.txt), Trip-A-Tron\, Neon\. Without -SkipBuild it builds all three (ours, tripatron, Neon's
   packager). userdata folders survive repackaging.
-- -Public [-Version 1.0] = the release: dist\public\LightsynthCollection\ made fresh (empty userdata, no seeds;
-  Trip-A-Tron installs itself from TRIP1.TOS on first run), the four disks in, Neon\game\ and VLM-2\game\ empty
-  (never re-verified from a public zip since VLM-2 joined, 2026-12-01), README without the
-  "Don't share it" line, a scan (fails on .xex / .bin / .pdb / .log / .zip or userdata files; warns on local paths -
-  the exes carry only source / PDB paths of the build machine), then LightsynthCollection-<v>.zip (~40 MB).
-  Verified from the unpacked zip outside the repo: Neon greyed with the instructions, --drop of dash.xex installs
-  neon_core.xex, all five and the Lightshow run.
+- -Public [-Version 1.1] = the release: dist\public\LightsynthCollection\ made fresh (empty userdata, no seeds;
+  Trip-A-Tron installs itself from TRIP1.TOS on first run), the four disks in, Neon\game\ and VLM-2\game\ empty,
+  README without the "Don't share it" line, a scan (fails on .xex / .bin / .pdb / .log / .zip or userdata files;
+  warns on local paths - the exes carry only source / PDB paths of the build machine), then
+  LightsynthCollection-<v>.zip (~43 MB). Verified from the unpacked zip outside the repo (1.1, 2026-12-01): Neon and
+  VLM-2 greyed with the instructions, --drop of dash.xex / nuon.zip makes each ready, all six and the Lightshow run.
 - Every DLL we ship must import only Windows DLLs: objdump -p <dll> | grep "DLL Name"; test launches with MinGW /
   Git\usr / Strawberry off PATH (a core once imported libwinpthread-1.dll, found only through Git Bash's PATH).
 
-## One settings menu in all five
+## One settings menu in all six
 - Every program shows src/menu.cpp's menu (+ Kind::Info rows = Page::Info(label, text), never selected): Resume /
   the program's sections / CONTROLS (Info rows: the fixed controls, then the Buttons fold) / PICTURE / Return to
-  launcher. Accent = the program's colour (psy green, csp orange, trip gold, vlm pink, neon blue). Tests: --menu=F
-  opens it (every section) at frame F (psychedelia / colourspace / vlm, with --winsize + --frameshot).
+  launcher. Accent = the program's colour (psy green, csp orange, trip gold, vlm pink, vlm2 teal, neon blue). Tests:
+  --menu=F opens it (every section) at frame F (psychedelia / colourspace / vlm / vlm2, with --winsize +
+  --frameshot).
 - Trip-A-Tron: tripatron\src\lsmenu.cpp/.h (this menu.cpp renamed), with --from-launcher=lightsynth. Neon: neon\src\
   lsmenu.cpp/.h with ImGui drawing (neon\CLAUDE.md). Neon's render resolution auto rounds down (1080p -> 720p);
   resolution / API changes restart Neon with exit code 75 - the launcher (kRestartedCode) then follows the newest

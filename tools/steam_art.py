@@ -22,9 +22,9 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 PANELS = os.path.join(ROOT, 'Art', 'panels')
-ORDER = ['psy', 'csp', 'trip', 'vlm', 'neon', 'show']   # the launcher's order (ALSO BY LLAMASOFT left out)
+ORDER = ['psy', 'csp', 'trip', 'vlm', 'vlm2', 'neon', 'show']   # the launcher's order (ALSO BY LLAMASOFT left out)
 ACCENT = {'psy': (102, 255, 128), 'csp': (255, 140, 51), 'trip': (255, 210, 60), 'vlm': (255, 120, 220),
-          'neon': (80, 200, 255), 'show': (217, 178, 255)}
+          'vlm2': (60, 220, 200), 'neon': (80, 200, 255), 'show': (217, 178, 255)}
 CYAN = (120, 200, 255)
 
 
@@ -155,11 +155,15 @@ def capsule(out):
     w, h = 600, 900
     img = backdrop(w, h, ['psy', 'trip', 'neon'])
     bottom = title(img, w // 2, 60, 9)
-    cw, ch, gap = 168, 224, 22   # the six panels, 3 x 2, centred in the space under the title
-    x0 = (w - 3 * cw - 2 * gap) // 2
-    y0 = bottom + (h - bottom - (2 * ch + gap)) // 2
-    for i, gid in enumerate(ORDER):
-        framed(img, gid, x0 + (i % 3) * (cw + gap), y0 + (i // 3) * (ch + gap), cw, ch)
+    cw, ch, gap = 156, 208, 14   # the seven panels in rows of 2, 3, 2 (centred), in the space under the title
+    rows = [2, 3, 2]
+    y0 = bottom + (h - bottom - (len(rows) * ch + (len(rows) - 1) * gap)) // 2
+    i = 0
+    for r, n in enumerate(rows):
+        x0 = (w - n * cw - (n - 1) * gap) // 2
+        for col in range(n):
+            framed(img, ORDER[i], x0 + col * (cw + gap), y0 + r * (ch + gap), cw, ch)
+            i += 1
     img.convert('RGB').save(os.path.join(out, 'capsule_600x900.png'))
 
 
@@ -167,8 +171,9 @@ def wide(out):
     w, h = 920, 430
     img = backdrop(w, h, ORDER)
     bottom = title(img, w // 2, 26, 7)
-    cw, ch, gap = 128, 171, 14
-    x0 = (w - 6 * cw - 5 * gap) // 2
+    n = len(ORDER)
+    cw, ch, gap = 114, 152, 12
+    x0 = (w - n * cw - (n - 1) * gap) // 2
     y0 = bottom + 40
     for i, gid in enumerate(ORDER):
         framed(img, gid, x0 + i * (cw + gap), y0, cw, ch)
@@ -176,22 +181,22 @@ def wide(out):
 
 
 def hero(out):
-    """The launcher's carousel as a banner: six panels, the middle two largest, reflections; no text."""
+    """The launcher's carousel as a banner: the seven panels, the middle one largest, reflections; no text."""
     w, h = 1920, 620
     img = backdrop(w, h, ORDER, dark=0.45)
     slots = []
     n = len(ORDER)
     for i, gid in enumerate(ORDER):
-        d = abs(i - (n - 1) / 2)          # 0.5 .. 2.5
-        sc = 1 - (d - 0.5) * 0.14
+        d = abs(i - (n - 1) / 2)          # 0 .. 3 (6 panels: 0.5 .. 2.5)
+        sc = 1.0 - d * 0.12
         ch = int(400 * sc)
         cw = int(ch * 0.75)
-        cx = w / 2 + (i - (n - 1) / 2) * 340
+        cx = w / 2 + (i - (n - 1) / 2) * 300
         slots.append((d, gid, int(cx - cw / 2), int(250 - ch / 2 + 40), cw, ch))
     for d, gid, x, y, cw, ch in sorted(slots, reverse=True):
         reflection(img, gid, x, y, cw, ch)
-        framed(img, gid, x, y, cw, ch, glow=1.0 - (d - 0.5) * 0.2)
-        img.alpha_composite(Image.new('RGBA', (cw, ch), (0, 0, 0, int(255 * min(0.45, (d - 0.5) * 0.2)))), (x, y))
+        framed(img, gid, x, y, cw, ch, glow=1.0 - d * 0.18)
+        img.alpha_composite(Image.new('RGBA', (cw, ch), (0, 0, 0, int(255 * min(0.45, d * 0.18)))), (x, y))
     img.convert('RGB').save(os.path.join(out, 'hero_1920x620.png'))
 
 
