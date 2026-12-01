@@ -22,6 +22,7 @@
 
 #include "vlm2_bank.h"
 #include "vlm2_control.h"
+#include "vlm2_engine.h"
 #include "vlm2_feed.h"
 #include "vlm2_kernel.h"
 #include "miniaudio.h"
@@ -829,9 +830,90 @@ static void List(const vlm2::Bank& b) {
   }
 }
 
+// --engine --firmware=<file> --music=<file> [--effect=E] [--seconds=S] [--every=N] [--out=<dir>]: the whole native
+// frame loop (src/vlm2_engine): music in, pixels out, nothing recorded. Writes every Nth frame as a BMP.
+static void SaveRgbBmp(const fs::path& path, const uint8_t* rgb, int w, int h) {
+  const int stride = (w * 3 + 3) & ~3;
+  std::vector<uint8_t> f(54 + size_t(stride) * h, 0);
+  auto u32 = [&](int o, uint32_t v) { memcpy(&f[o], &v, 4); };
+  f[0] = 'B'; f[1] = 'M'; u32(2, uint32_t(f.size())); u32(10, 54); u32(14, 40); u32(18, w); u32(22, h);
+  f[26] = 1; f[28] = 24; u32(34, uint32_t(stride * h));
+  for (int y = 0; y < h; ++y)
+    for (int x = 0; x < w; ++x) {
+      const uint8_t* s = &rgb[(y * w + x) * 3];
+      uint8_t* d = &f[54 + size_t(h - 1 - y) * stride + x * 3];
+      d[0] = s[2]; d[1] = s[1]; d[2] = s[0];
+    }
+  if (FILE* fp = _wfopen(path.c_str(), L"wb")) { fwrite(f.data(), 1, f.size(), fp); fclose(fp); }
+}
+static int EngineTest(const fs::path& firmware, const fs::path& music, int effect, double seconds, int every,
+                      const fs::path& out) {
+  std::vector<int16_t> pcm;
+  if (!LoadMusic48k(music, pcm)) { fprintf(stderr, "vlm2test: can't decode %s\n", music.u8string().c_str()); return 1; }
+  vlm2::Engine eng;
+  std::string err;
+  if (!eng.Load(firmware, err)) { fprintf(stderr, "engine: %s\n", err.c_str()); return 1; }
+  eng.SetEffect(effect);
+  if (!out.empty()) fs::create_directories(out);
+  const size_t frames = pcm.size() / 2, per = 800;
+  const int fields = int(seconds * 60);
+  std::vector<uint8_t> rgb(size_t(vlm2::kViewW) * vlm2::kViewH * 3);
+  int made = 0;
+  double lum = 0;
+  const DWORD t0 = GetTickCount();
+  for (int f = 0; f < fields; ++f) {
+    const size_t at = (size_t(f) * per) % frames;
+    eng.Push(&pcm[at * 2], (std::min)(per, frames - at));
+    if (!eng.Field()) continue;
+    ++made;
+    if (getenv("VLM2_AUDIO") && made % 20 == 0) {
+      const int32_t* a = eng.Audio();
+      auto peak = [&](int from, int n) {
+        int32_t m = 0;
+        for (int i = from; i < from + n; ++i) m = (std::max)(m, a[i] < 0 ? -a[i] : a[i]);
+        return m;
+      };
+      printf("f%d gain %d scaled %d raw %d slew %d lvl %x %x %x env %x %x %x overall %x beat %x %x\n", made,
+             eng.Gain(), peak(0, 128), peak(128, 128), peak(256, 128), a[384], a[385], a[386], a[392], a[393],
+             a[394], a[400], a[401], a[402]);
+    }
+    eng.PictureRgb(rgb.data());
+    double sum = 0;
+    for (uint8_t b : rgb) sum += b;
+    lum = sum / double(rgb.size());
+    if (!out.empty() && made % every == 0) {
+      char name[64];
+      snprintf(name, sizeof name, "e%03d_%05d.bmp", eng.Effect(), made);
+      SaveRgbBmp(out / name, rgb.data(), vlm2::kViewW, vlm2::kViewH);
+    }
+  }
+  printf("engine: %d frames of effect %d in %lu ms, last frame mean level %.1f\n", made, eng.Effect(),
+         GetTickCount() - t0, lum);
+  return made ? 0 : 1;
+}
+
+// --diff=<.vst> --firmware=: the recorded bank header and descriptor against the bank as stored.
+static int DiffState(const fs::path& vst, const vlm2::Firmware& fw, const vlm2::Bank& bank) {
+  vlm2::State s;
+  if (!vlm2::LoadState(vst, s)) return 1;
+  printf("effect %u: header words that differ (recorded / stored):\n", s.effect);
+  for (int i = 0; i < 0x80; i += 4)
+    if (vlm2::Be32(&s.header[i]) != vlm2::Be32(&fw.bank[i]))
+      printf("  +%02x %08x / %08x\n", i, vlm2::Be32(&s.header[i]), vlm2::Be32(&fw.bank[i]));
+  const uint32_t d = bank.effects[s.effect].desc_off;
+  printf("descriptor words that differ:\n");
+  for (size_t i = 0; i < s.descriptor.size(); i += 4)
+    if (vlm2::Be32(&s.descriptor[i]) != vlm2::Be32(&fw.bank[d + i]))
+      printf("  R%zu w%zu %08x / %08x\n", i / 64, (i % 64) / 4, vlm2::Be32(&s.descriptor[i]),
+             vlm2::Be32(&fw.bank[d + i]));
+  return 0;
+}
+
 int main(int argc, char** argv) {
-  std::string firmware, pairs, records, chain, out, mpe3, vbeat, feed, music, native, v;
-  bool list = false;
+  std::string diff, firmware, pairs, records, chain, out, mpe3, vbeat, feed, music, native, v;
+  bool list = false, engine = false;
+  int effect = 0, every = 20;
+  double seconds = 10;
   int routine = -1;
   for (int i = 1; i < argc; ++i) {
     if (Arg(argv[i], "--firmware", v)) firmware = v;
@@ -846,8 +928,15 @@ int main(int argc, char** argv) {
     else if (Arg(argv[i], "--feed", v)) feed = v;
     else if (Arg(argv[i], "--native", v)) native = v;
     else if (Arg(argv[i], "--music", v)) music = v;
+    else if (Arg(argv[i], "--engine", v)) engine = true;
+    else if (Arg(argv[i], "--diff", v)) diff = v;
+    else if (Arg(argv[i], "--effect", v)) effect = atoi(v.c_str());
+    else if (Arg(argv[i], "--seconds", v)) seconds = atof(v.c_str());
+    else if (Arg(argv[i], "--every", v)) every = (std::max)(1, atoi(v.c_str()));
     else { fprintf(stderr, "vlm2test: unknown option %s\n", argv[i]); return 2; }
   }
+  if (engine) return EngineTest(fs::u8path(firmware), fs::u8path(music), effect, seconds, every,
+                                out.empty() ? fs::path() : fs::u8path(out));
   if (!pairs.empty()) return Pairs(fs::u8path(pairs));
   if (!vbeat.empty()) return Vbeat(fs::u8path(vbeat));
   if (!native.empty()) return Native(fs::u8path(native));
@@ -863,6 +952,7 @@ int main(int argc, char** argv) {
   vlm2::Bank bank;
   if (!vlm2::ParseBank(fw.bank, bank, err)) { fprintf(stderr, "bank: %s\n", err.c_str()); return 1; }
   if (list) List(bank);
+  if (!diff.empty()) return DiffState(fs::u8path(diff), fw, bank);
   if (!mpe3.empty()) return Mpe3(fs::u8path(mpe3), fw, bank);
   if (!records.empty()) return Records(fs::u8path(records), routine, &bank);
   return 0;

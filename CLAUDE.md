@@ -363,10 +363,22 @@ Edit / Write tools: Python edit scripts in shell heredocs have turned "\n" in C+
   DMAs the window over them (Ctx::window_hi). vlm2test --native=<records dir>: frames on our own local memory and
   bank, only each frame's audio + window (.vst version 2 now carries the window) and the descriptor as MPE3 left it
   from the recording; per record it reports the first record whose pixels or bank differ. All 152 effects: every frame
-  identical (logs
-ativesweep.sh; about 2600 frames). Fixed on the way (the older sweep logs had hidden them): 7.1's
+  identical (logs\nativesweep.sh; about 2600 frames). Fixed on the way (the older sweep logs had hidden them): 7.1's
   ring (effect 70) and 10.5 mode 3 = mode 2 (effects 8-11, 17, 23; $203008FE is never called). Check sweep logs
   for every line that isn't 100%, not the tail.
+- The frame loop (src/vlm2_engine.*, vlm2::Engine): music in, pixels out - per field Feed::Step + VlmBeat (gain
+  floor 4), every 3rd field ControllerTick, the copy (+0x200 raw window, +0x000 raw * gain / 8), three buffers in
+  turn, RunJob. vlm2test --engine --firmware=<nuon.zip> --music=<file> --effect=E --seconds=S --every=N --out=<dir>
+  (0.5 ms a frame). The header geometry VLMTick writes at run time is set at Load (+0x20 rows per band 0x77, +0x30 /
+  +0x34 area 175 x 119, +0x3C centre 7FEF7FEF, +0x44 window address; same in every recording) - without it the
+  shape routines drew nothing (effects 0-3 black). vlm2test --diff=<.vst> --firmware= = a recorded header and
+  descriptor against the stored bank. Not yet verified exactly against vlm2rec (other start values, effect change).
+- build\vlm2.exe (src/vlm2_main.cpp, first cut): SDL window 4:3, music.cpp loopback -> PullStereo 800 frames at 48 kHz
+  per 60 Hz field, a random effect at start. Firmware: --firmware=, else nuon.zip / NUON.CD next to the exe, game\,
+  or Private\VLM2\ up the tree; without one it says what's needed. Keys: left / right effect, up / down +-10, R /
+  Space random, A / Enter auto change (off / music / 30 s), F11, Esc; pad: d-pad, LB / RB, Y random, A / Start
+  auto, left stick = VLM-2's stick, Back quits. Tests: --headless --frames=N --music= --effect=E --shot=F:x.bmp.
+  Not yet: settings menu / CRT++ / readout names, launcher panel, show pad, packaging (firmware user-supplied).
 
 ## The 8-bit light synths (psychedelia.exe / colourspace.exe)
 - src/synth8_main.cpp: one program, the title from its file name (one object library synth8, two targets with
