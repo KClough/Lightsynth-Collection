@@ -23,6 +23,7 @@
 #include "vlm2_bank.h"
 #include "vlm2_control.h"
 #include "vlm2_feed.h"
+#include "vlm2_kernel.h"
 #include "miniaudio.h"
 #include "vlm2_firmware.h"
 #include "vlm2_render.h"
@@ -222,6 +223,132 @@ static int Chain(const fs::path& dir, const fs::path& out) {
   printf("chain: %d frames drawn by our renderer alone, %d identical to the N501's, %ld wrong pixels in all\n", frames,
          exact_frames, wrong_px);
   return frames && exact_frames == frames ? 0 : 1;
+}
+
+// --native=<records dir (vlm2rec --records: .rec dumps + .vst states, version 2)>: whole frames by the kernel model
+// (src/vlm2_kernel) on our own local memory and bank, carried from frame to frame; from the recording only the
+// first frame's local memory / bank / buffers (a start), each frame's audio buffer + window (.vst) and the descriptor
+// as MPE3 left it (in the frame's first dump's bank). Compared with the N501's frames; at the first frame that
+// differs, our local memory against the dump's.
+static int Native(const fs::path& dir) {
+  std::map<uint32_t, std::map<uint32_t, fs::path>> files;
+  std::map<uint32_t, vlm2::State> states;  // by the frame number the job carried
+  for (auto& e : fs::directory_iterator(dir)) {
+    unsigned f = 0, k = 0;
+    if (e.path().extension() == ".rec" && sscanf(e.path().filename().string().c_str(), "r%u_%u.rec", &f, &k) == 2)
+      files[f][k] = e.path();
+    if (e.path().extension() == ".vst") {
+      vlm2::State s;
+      if (vlm2::LoadState(e.path(), s) && !s.window.empty()) states[s.packet[3] >> 16] = std::move(s);
+    }
+  }
+  if (states.empty()) { fprintf(stderr, "native: needs version 2 .vst states (vlm2rec --records)\n"); return 1; }
+  vlm2::Ctx ctx;
+  std::vector<uint8_t> bank;
+  std::map<uint32_t, std::vector<uint8_t>> ours;
+  int frames = 0, exact = 0, shown = 0;
+  bool started = false;
+  for (auto& [f, ks] : files) {
+    if (!ks.count(0) || ks.size() < 2) continue;
+    auto st = states.find(f);
+    if (st == states.end()) continue;
+    Rec r0, last;
+    if (!LoadRec(ks.at(0), r0) || !LoadRec(ks.rbegin()->second, last)) return 1;
+    if (r0.bank.empty()) { fprintf(stderr, "native: needs version 2 dumps (with the bank)\n"); return 1; }
+    std::vector<uint8_t> src;
+    if (auto p = ours.find((f - 1) & 0x7FFF); p != ours.end()) src = p->second;
+    else if (auto q = files.find((f - 1) & 0x7FFF); q != files.end() && !q->second.empty()) {
+      Rec prev;
+      if (!LoadRec(q->second.rbegin()->second, prev)) return 1;
+      src = prev.px;
+    } else continue;
+    std::vector<uint8_t> px = r0.px;
+    if (auto p = ours.find((f - 3) & 0x7FFF); p != ours.end()) px = p->second;
+    if (!started) {
+      ctx.m = r0.local;
+      bank = r0.bank;
+      started = true;
+    }
+    // the descriptor as MPE3 animated it this frame
+    const uint32_t effect = r0.local.U32(0x20100188) & 0xFFFF;
+    const uint32_t et = vlm2::Be32(&bank[0x14]), desc = vlm2::Be32(&bank[et + effect * 16]);
+    for (uint32_t o = desc; o + 64 <= r0.bank.size(); o += 64) {
+      memcpy(&bank[o], &r0.bank[o], 64);
+      if (vlm2::Be32(&r0.bank[o + 60]) == 0x800000FF) break;
+    }
+    ctx.bank = bank.data();
+    ctx.bank_size = bank.size();
+    vlm2::KernelJob job;
+    job.effect = effect;
+    job.frame = f;
+    job.audio = st->second.audio.data();
+    job.window_hi = st->second.window.data() + 0x200;
+    job.src = vlm2::Frame{src.data(), 360};
+    job.dst = vlm2::Frame{px.data(), 360};
+    // a frame the recording cut off (fewer dumps than records + 1) can't be compared
+    uint32_t nrec = 0;
+    for (uint32_t o = desc; o + 64 <= bank.size() && vlm2::Be32(&bank[o + 60]) != 0x800000FF; o += 64) ++nrec;
+    if (ks.size() < nrec + 1) continue;
+    struct Probe {
+      const std::map<uint32_t, fs::path>* ks;
+      vlm2::Ctx* ctx;
+      const std::vector<uint8_t>* px;
+      int first_bad = -1;
+    } probe{&ks, &ctx, &px};
+    job.user = &probe;
+    job.after = [](void* u, int k, uint32_t tag) {
+      auto* p = static_cast<Probe*>(u);
+      if (p->first_bad >= 0 || !p->ks->count(uint32_t(k + 1))) return;
+      Rec r;
+      if (!LoadRec(p->ks->at(uint32_t(k + 1)), r)) return;
+      long wrong = 0;
+      for (int y = 0; y < vlm2::kViewH; ++y)
+        for (int x = 0; x < vlm2::kViewW; ++x)
+          if (memcmp(&(*p->px)[(y * 360 + x) * 4], &r.px[(y * 360 + x) * 4], 3)) ++wrong;
+      long bank_bad = 0, first = -1;
+      for (size_t i = 0; i + 4 <= r.bank.size() && i + 4 <= p->ctx->bank_size; i += 4)
+        if (memcmp(&r.bank[i], p->ctx->bank + i, 4)) {
+          if (first < 0) first = long(i);
+          ++bank_bad;
+        }
+      if (bank_bad)
+        printf("  after record %d (%04x.%04x): %ld bank words differ, the first at +%05lx (ours %08x, N501 %08x)\n", k,
+               tag >> 16, tag & 0xFFFF, bank_bad, first, vlm2::Be32(p->ctx->bank + first), vlm2::Be32(&r.bank[first]));
+      if (!wrong && !bank_bad) return;
+      int n = 0;
+      printf("  local memory after it (ours/N501):");
+      const uint32_t from = getenv("VLM2_DIFF_FROM") ? uint32_t(strtoul(getenv("VLM2_DIFF_FROM"), nullptr, 16)) : 0x100;
+      for (uint32_t a = from; a < 0x1000 && n < 30; a += 4)
+        if (p->ctx->m.U32(0x20100000 + a) != r.local.U32(0x20100000 + a)) {
+          printf("%s %03x:%08x/%08x", n % 6 ? "" : "\n   ", a, p->ctx->m.U32(0x20100000 + a), r.local.U32(0x20100000 + a));
+          ++n;
+        }
+      printf("\n");
+      p->first_bad = k;
+      printf("  record %d (%04x.%04x) is the first to differ: %ld pixels\n", k, tag >> 16, tag & 0xFFFF, wrong);
+    };
+    if (!vlm2::RunJob(ctx, job)) { printf("frame %u: a routine we don't have\n", f); return 1; }
+    long wrong = 0;
+    for (int y = 0; y < vlm2::kViewH; ++y)
+      for (int x = 0; x < vlm2::kViewW; ++x)
+        if (memcmp(&px[(y * 360 + x) * 4], &last.px[(y * 360 + x) * 4], 3)) ++wrong;
+    ++frames;
+    exact += wrong == 0;
+    if (wrong && shown++ < 4) {
+      printf("frame %u (effect %u): %ld wrong pixels; local memory words that differ from the dump:", f, effect, wrong);
+      int n = 0;
+      for (uint32_t a = 0; a < 0x1000 && n < 24; a += 4)
+        if (ctx.m.U32(0x20100000 + a) != last.local.U32(0x20100000 + a)) {
+          printf("%s %03x:%08x/%08x", n % 6 ? "" : "\n ", a, ctx.m.U32(0x20100000 + a), last.local.U32(0x20100000 + a));
+          ++n;
+        }
+      printf("\n");
+    }
+    ours[f] = std::move(px);
+    ours.erase((f - 4) & 0x7FFF);
+  }
+  printf("native: %d frames by the kernel model + our routines, %d identical to the N501's\n", frames, exact);
+  return frames && exact == frames ? 0 : 1;
 }
 
 static int Records(const fs::path& dir, int only, const vlm2::Bank* bank) {
@@ -703,7 +830,7 @@ static void List(const vlm2::Bank& b) {
 }
 
 int main(int argc, char** argv) {
-  std::string firmware, pairs, records, chain, out, mpe3, vbeat, feed, music, v;
+  std::string firmware, pairs, records, chain, out, mpe3, vbeat, feed, music, native, v;
   bool list = false;
   int routine = -1;
   for (int i = 1; i < argc; ++i) {
@@ -717,11 +844,13 @@ int main(int argc, char** argv) {
     else if (Arg(argv[i], "--mpe3", v)) mpe3 = v;
     else if (Arg(argv[i], "--vbeat", v)) vbeat = v;
     else if (Arg(argv[i], "--feed", v)) feed = v;
+    else if (Arg(argv[i], "--native", v)) native = v;
     else if (Arg(argv[i], "--music", v)) music = v;
     else { fprintf(stderr, "vlm2test: unknown option %s\n", argv[i]); return 2; }
   }
   if (!pairs.empty()) return Pairs(fs::u8path(pairs));
   if (!vbeat.empty()) return Vbeat(fs::u8path(vbeat));
+  if (!native.empty()) return Native(fs::u8path(native));
   if (!feed.empty()) return FeedTest(fs::u8path(feed), fs::u8path(music));
   if (!chain.empty()) return Chain(fs::u8path(chain), out.empty() ? fs::path() : fs::u8path(out));
   if (!records.empty() && firmware.empty()) return Records(fs::u8path(records), routine, nullptr);

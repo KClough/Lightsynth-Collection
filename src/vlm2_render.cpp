@@ -851,11 +851,15 @@ void Sc(uint32_t a, int32_t* c, int32_t* s) { SinCos(a, c, s); }
 // "|((v << 4) & 0x1FE) - 0xFF|"-style triangle of a phase, used for the colour drift.
 int32_t Tri(int32_t v) { return std::abs((v & 0x1FE) - 0xFF); }
 
-// Variant 1 ($20300C3E): a burst of rays from a centre that moves on a Lissajous path (words 0, 1 = its phases,
+// Variant 1 ($20300C3E): the spectrum ring if word 2 asks, then a burst of rays from a centre that moves on a Lissajous path (words 0, 1 = its phases,
 // 3 = its radius, 8, 9 = its offset); word 7 = the first ray's angle, + word 6 per ray; length from the audio
 // (word 4 + word 5 per ray, bouncing at the buffer's end); word 12 = rays, 13 / 14 = phase steps per ray.
+void RaysRing(Ctx& ctx, Stream& st);
 void RaysBurst(Ctx& ctx, Stream& st) {
+  RaysRing(ctx, st);  // the ring first, when word 2 asks for it (as variants 2-5), on the audio words
   Local& m = ctx.m;
+  if (ctx.window_hi)  // then the window's second half over them (64 words from header +0x44)
+    for (uint32_t i = 0; i < 0x100; ++i) m.b[(0x9D0 + i) & 0xFFF] = ctx.window_hi[i];
   auto W = [&](int i) { return int32_t(m.U32(kRec + 4 * uint32_t(i))); };
   int32_t count = W(12);
   const int32_t dph0 = W(13), dph1 = W(14);
@@ -1553,15 +1557,9 @@ void DotBars(DotCtx& dc) {
       const int32_t d0 = W(10) & 0xFFFF, d1 = W(11) & 0xFFFF, r20 = W(9);
       auto stroke = [&](int32_t p0, int32_t p1) {
         const int32_t ca = cosine(p0), cb = cosine(p1);
-        int32_t fx, fy;
-        if (mode != 3) {
-          const int32_t r = int32_t(uint32_t(h1) << 1) + r20;
-          fx = Mul(r, ca, 30); fy = Mul(r, cb, 30);
-        } else {
-          const int32_t ca2 = cosine(int32_t(m.U32(0x20100D40))), cb2 = cosine(int32_t(m.U32(0x20100D44)));
-          const int32_t r2 = Mul(W(12) & 0xFFFF, h2, 16) + r20;
-          fx = Mul(r2, ca2, 30); fy = Mul(r2, cb2, 30);
-        }
+        // modes 2 and 3 alike ($203008AA): a dot at the outer end of the stroke from radius word 9 out
+        const int32_t r = int32_t(uint32_t(h1) << 1) + r20;
+        const int32_t fx = Mul(r, ca, 30), fy = Mul(r, cb, 30);
         Dots(dc, q(x + fx), q(y + fy), flags);
       };
       m.Set(0x20100D40, uint32_t(a0 + d0));

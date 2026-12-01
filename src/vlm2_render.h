@@ -35,6 +35,9 @@ struct Ctx {
   // The pixel mode's chroma offset (linpixctl bit 28) as the last routine left it: most routines set it, the colour
   // oscillators (9) clear it, the rays (7) and figures (8) only inherit it - and saturate their stored colours by it.
   bool chnorm = true;
+  // The sample window's second half (0x200 bytes, big-endian) for routines that DMA it mid-way (7.1 after its ring);
+  // null = leave local memory as it is (the per-record tests: it's already there).
+  const uint8_t* window_hi = nullptr;
 };
 
 // Record type 0030, routine 5: the feedback. The record is at $20100080; src = the previous frame.

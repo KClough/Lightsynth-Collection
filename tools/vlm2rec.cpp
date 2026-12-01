@@ -428,7 +428,7 @@ struct Rec {
   // big-endian bytes as they are:
   //   'V2ST' version=1 field pe_frame effect fbBase fbSize fbCount fbFinished nrec packet[4]
   //   bank header 0x80 | audio buffer 0x800 ($806302D0) | descriptor nrec*64 (in place in the bank) |
-  //   MPE2 DTRAM $20100000..+0x1000 | the fbCount framebuffers, 360x240x4 each
+  //   MPE2 DTRAM $20100000..+0x1000 | the fbCount framebuffers, 360x240x4 each | (version 2) the window, 0x400
   void SaveState(const fs::path& p) {
     const uint32_t env = Rd(kEnvPtr), base = Rd(env), size = Rd(env + 4), count = Rd(env + 8);
     const uint32_t eff = Rd(kCurEffect), et = Rd(kBank + 0x14), desc = Rd(kBank + et + eff * 16);
@@ -436,7 +436,7 @@ struct Rec {
     while (nrec < 32 && Rd(kBank + desc + nrec * 64 + 60) != 0x800000FF) ++nrec;
     FILE* fp = _wfopen(p.c_str(), L"wb");
     if (!fp) return;
-    const uint32_t hdr[14] = {0x54533256, 1, uint32_t(field), Rd(kPeFrame), eff, base, size, count, last_fb, nrec,
+    const uint32_t hdr[14] = {0x54533256, 2, uint32_t(field), Rd(kPeFrame), eff, base, size, count, last_fb, nrec,
                               Rd(kPacket), Rd(kPacket + 4), Rd(kPacket + 8), Rd(kPacket + 12)};
     fwrite(hdr, 4, 14, fp);
     auto block = [&](uint32_t a, size_t n) {
@@ -452,6 +452,7 @@ struct Rec {
     if (g_mpe2) memcpy(dt.data(), g_mpe2 + 0x100000, dt.size());
     fwrite(dt.data(), 1, dt.size(), fp);
     for (uint32_t i = 0; i < count && i < 8; ++i) block(base + i * size, 360 * 240 * 4);
+    block(Rd(env + 0x18), 0x400);  // version 2: the sample window as it is now (env +0x18)
     fclose(fp);
   }
 

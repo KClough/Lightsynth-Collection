@@ -19,6 +19,7 @@ struct State {
   std::vector<uint8_t> descriptor;  // the effect's records as the controller left them this frame
   std::vector<uint8_t> dtram;       // MPE2 DTRAM $20100000..+0x1000 (palette etc., before this frame)
   std::vector<std::vector<uint8_t>> fbs;  // fb_count buffers, kFbW * kFbH * 4
+  std::vector<uint8_t> window;      // version 2: the sample window (0x400; the second half = header +0x44)
 
   int IndexOf(uint32_t addr) const {  // which buffer an address is
     return fb_size ? int((addr - fb_base) / fb_size) : -1;

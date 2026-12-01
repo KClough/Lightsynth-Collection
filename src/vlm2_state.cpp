@@ -10,7 +10,7 @@ bool LoadState(const std::filesystem::path& p, State& s) {
   std::ifstream f(p, std::ios::binary);
   if (!f) return false;
   uint32_t h[14];
-  if (!f.read(reinterpret_cast<char*>(h), sizeof h) || h[0] != 0x54533256 || h[1] != 1) return false;
+  if (!f.read(reinterpret_cast<char*>(h), sizeof h) || h[0] != 0x54533256 || h[1] < 1 || h[1] > 2) return false;
   s = State{};
   s.field = h[2]; s.pe_frame = h[3]; s.effect = h[4];
   s.fb_base = h[5]; s.fb_size = h[6]; s.fb_count = h[7]; s.fb_finished = h[8];
@@ -26,6 +26,7 @@ bool LoadState(const std::filesystem::path& p, State& s) {
   s.fbs.resize(s.fb_count);
   for (auto& fb : s.fbs)
     if (!block(fb, size_t(kFbW) * kFbH * 4)) return false;
+  if (h[1] >= 2 && !block(s.window, 0x400)) return false;
   const int fin = s.IndexOf(s.fb_finished);
   return fin >= 0 && fin < int(s.fb_count);
 }

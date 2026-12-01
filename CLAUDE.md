@@ -353,6 +353,20 @@ Edit / Write tools: Python edit scripts in shell heredocs have turned "\n" in C+
   addresses from vlm2app.cof's symbols - and the window); vlm2test --feed=<dir> --music=<file>: 1168 of 1168
   fields exact (the runner's play position, not the recorder's mailbox count: the runner sometimes runs a field
   late).
+- The renderer's kernel (src/vlm2_kernel.*, RunJob): local memory as MPE2's kernel leaves it around each routine -
+  job variables ($20100184..$201001AC), the bank header copied on the first job only, the effect's table entry
+  ($20100198), each record DMA'd to $20100080; before a routine the blocks its tag asks for (bits 20-22: from the
+  BANK at header +0x2C = +0x90 - the reciprocal table etc., not the audio buffer as MoparStephen's notes say), each
+  until a routine clears its flag in $20100190, then its load-table entry + data block (size / 4 + 1 words) when
+  the routine changes; then each routine's own prologue (flags it clears; its DMAs of the audio buffer and of the
+  window's second half, header +0x44). 7.1 draws the spectrum ring first (word 2 bit 18) on the audio words, then
+  DMAs the window over them (Ctx::window_hi). vlm2test --native=<records dir>: frames on our own local memory and
+  bank, only each frame's audio + window (.vst version 2 now carries the window) and the descriptor as MPE3 left it
+  from the recording; per record it reports the first record whose pixels or bank differ. All 152 effects: every frame
+  identical (logs
+ativesweep.sh; about 2600 frames). Fixed on the way (the older sweep logs had hidden them): 7.1's
+  ring (effect 70) and 10.5 mode 3 = mode 2 (effects 8-11, 17, 23; $203008FE is never called). Check sweep logs
+  for every line that isn't 100%, not the tail.
 
 ## The 8-bit light synths (psychedelia.exe / colourspace.exe)
 - src/synth8_main.cpp: one program, the title from its file name (one object library synth8, two targets with
