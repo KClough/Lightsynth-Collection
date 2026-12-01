@@ -9,7 +9,9 @@ python -I tools/launcher_art.py [--sheet out.png]
   trip  Art\\trip partial 3.png (the boxed copy photographed): its printed cover cut out of the photo
   vlm   logs\\art\\vlm_1800.bmp: build\\vlm.exe --headless --frames=1801 --music=logs\\test120.wav --cmd=300:random
         --shot=1800:logs\\art\\vlm_1800.bmp (a 326 x 240 Jaguar picture: a 3:4 cut, scaled up in whole pixels)
-  show  the five as slanting bands (show_panel)
+  vlm2  logs\art\vlm2_e76.bmp: build\vlm2.exe --headless --frames=200 --music=logs\test120.wav --effect=76
+        --hd=1600x1200 --shot=200:logs\art\vlm2_e76.bmp (its high-resolution picture: the middle 3:4)
+  show  the six as slanting bands (show_panel)
   neon  logs\\art\\neon_23.png: a PrintWindow capture of neon.exe (neon\\Tools\\
         capture_window.ps1) 23 s into --neon_audio=logs\\test120.wav --neon_preset_seconds=4 --resolution_scale=1
         --fullscreen=false (the window frame and title bar cut off)
@@ -68,14 +70,14 @@ def title(im, lines, colour):
 
 
 def show_panel(panels):
-    """The Lightshow: the five panels as slanting bands, soft-edged like a vision mixer's wipe, titled."""
-    ids = ['psy', 'csp', 'trip', 'vlm', 'neon']
+    """The Lightshow: the six panels as slanting bands, soft-edged like a vision mixer's wipe, titled."""
+    ids = ['psy', 'csp', 'trip', 'vlm', 'vlm2', 'neon']
     im = Image.new('RGB', (PW, PH))
     span = PW + 0.45 * PH
     for i, k in enumerate(ids):
         mask = Image.new('L', (PW, PH), 0)
         d = ImageDraw.Draw(mask)
-        x0, x1 = -0.45 * PH + span * i / 5, -0.45 * PH + span * (i + 1) / 5
+        x0, x1 = -0.45 * PH + span * i / len(ids), -0.45 * PH + span * (i + 1) / len(ids)
         d.polygon([(x0, PH), (x1, PH), (x1 + 0.45 * PH, 0), (x0 + 0.45 * PH, 0)], fill=255)
         im.paste(panels[k], (0, 0), mask.filter(ImageFilter.GaussianBlur(14)))
     return title(im, [('LIGHTSHOW', 190)], (215, 180, 255))
@@ -91,6 +93,9 @@ def make():
     vlm = Image.open(os.path.join(SHOTS, 'vlm_1800.bmp')).convert('RGB')
     vlm = vlm.crop((73, 0, 253, 240)).resize((PW, PH), Image.NEAREST)   # 180 x 240 -> whole pixels (x6.67 ~ ok)
     out['vlm'] = title(vlm, [('VIRTUAL', 150), ('LIGHT MACHINE', 120)], (120, 255, 140))
+    vlm2 = Image.open(os.path.join(SHOTS, 'vlm2_e76.bmp')).convert('RGB')
+    vlm2 = vlm2.crop((350, 0, 1250, 1200)).resize((PW, PH), Image.LANCZOS)   # the middle 3:4 of 1600 x 1200
+    out['vlm2'] = title(vlm2, [('VLM-2', 230)], (60, 220, 200))
     neon = Image.open(os.path.join(SHOTS, 'neon_23.png')).convert('RGB')
     w, h = neon.size
     neon = neon.crop((13, 58, w - 13, h - 13))   # the window frame and title bar

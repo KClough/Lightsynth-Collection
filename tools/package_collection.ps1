@@ -6,7 +6,9 @@
 #                                   system\ (VICE's own files), licenses\, userdata\
 #   Colourspace\                    colourspace.exe + atari800_libretro.dll, game\Colourspace A.atr, system\, ...
 #   Virtual Light Machine\          vlm.exe, game\VirtualLightMachine.jag, licenses\, userdata\
-#   art\                            the launcher's panels (tools/launcher_art.py -> Art\panels\)
+#   VLM-2\                          vlm2.exe, game\ (the player's firmware update: the user's to supply - the local
+#                                   copy takes Private\VLM2\nuon.zip, the release has it empty), licenses\, userdata\
+#   art\                           the launcher's panels (tools/launcher_art.py -> Art\panels\)
 #   steam_art\                      Steam library art for "Add to Steam" (tools/steam_art.py -> Art\steam\)
 #   manuals\                        csp.txt trip.txt neon.txt, read in the launcher (Y)
 #   userdata\                       the launcher's (settings, the Lightshow's synths' own userdata, logs)
@@ -65,7 +67,7 @@ function Clear-Except([string]$dir, [string[]]$keep) {
     Get-ChildItem -LiteralPath $dir -Force | Where-Object { $keep -notcontains $_.Name } |
         Remove-Item -Recurse -Force
 }
-$programs = @("Psychedelia", "Colourspace", "Virtual Light Machine", "Trip-A-Tron", "Neon")
+$programs = @("Psychedelia", "Colourspace", "Virtual Light Machine", "VLM-2", "Trip-A-Tron", "Neon")
 New-Item -ItemType Directory -Force $dist | Out-Null
 Clear-Except $dist (@("userdata") + $programs)
 foreach ($p in $programs) { Clear-Except (Join-Path $dist $p) @("userdata") }
@@ -122,6 +124,20 @@ foreach ($o in $ours) {
     Copy-Item (Need "$repo\third_party\SDL\LICENSE.txt") (Join-Path $l "SDL-zlib.txt")
     Copy-Item (Need "$repo\third_party\miniaudio\LICENSE") (Join-Path $l "miniaudio.txt")
 }
+# VLM-2: vlm2.exe; VLM-2 itself is in the Samsung DVD-N501's firmware update, never ours to ship (the launcher
+# installs it from a drop: vlm2.exe --install). The local copy takes ours.
+$v2 = New-Item -ItemType Directory -Force (Join-Path $dist "VLM-2")
+Copy-Item (Need "$build\vlm2.exe") $v2
+$v2game = New-Item -ItemType Directory -Force (Join-Path $v2 "game")
+if (-not $Public -and (Test-Path "$repo\Private\VLM2\nuon.zip")) { Copy-Item "$repo\Private\VLM2\nuon.zip" $v2game }
+New-Item -ItemType Directory -Force (Join-Path $v2 "userdata") | Out-Null
+$l = New-Item -ItemType Directory -Force (Join-Path $v2 "licenses")
+foreach ($k in $common.Keys) { Copy-Item (Need $k) (Join-Path $l $common[$k]) }
+Copy-Item (Need "$repo\third_party\SDL\LICENSE.txt") (Join-Path $l "SDL-zlib.txt")
+Copy-Item (Need "$repo\third_party\miniaudio\LICENSE") (Join-Path $l "miniaudio.txt")
+Copy-Item (Need "$repo\licenses\VLM2-Nuon-MIT.txt") $l
+Copy-Item (Need "$repo\licenses\miniz-LICENSE.txt") $l
+
 $art = New-Item -ItemType Directory -Force (Join-Path $dist "art")
 Copy-Item (Join-Path $repo "Art\panels\*.png") $art
 # Steam library art for "Add to Steam" (the launcher's settings menu / key S; tools/steam_art.py -> Art\steam\)
@@ -182,8 +198,8 @@ if (-not (Test-Path $neonUser)) {
 
 # what the launcher needs, checked
 foreach ($p in "LightsynthCollection.exe", "Psychedelia\psychedelia.exe", "Colourspace\colourspace.exe",
-               "Virtual Light Machine\vlm.exe", "Trip-A-Tron\tripatron.exe", "Trip-A-Tron\game\Trip-A-Tron\TRIP1.TOS",
-               "Neon\neon.exe", "art\vlm.png") {
+               "Virtual Light Machine\vlm.exe", "VLM-2\vlm2.exe", "Trip-A-Tron\tripatron.exe", "Trip-A-Tron\game\Trip-A-Tron\TRIP1.TOS",
+               "Neon\neon.exe", "art\vlm.png", "art\vlm2.png") {
     Need (Join-Path $dist $p) | Out-Null
 }
 $mb = [math]::Round(((Get-ChildItem -Recurse -File $dist | Measure-Object Length -Sum).Sum) / 1MB, 1)

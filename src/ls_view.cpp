@@ -30,6 +30,7 @@ const Style kStyles[] = {   // each program's colour, the same as its own menu's
     {"csp", {1.f, 0.55f, 0.2f}, 0.5f},                  // Colourspace
     {"trip", {1.f, 210 / 255.f, 60 / 255.f}, 0.7f},     // Trip-A-Tron: the cover's gold (its Lightsynth menu too)
     {"vlm", {1.f, 120 / 255.f, 220 / 255.f}, 0.8f},     // VLM (vlm_menu.cpp)
+    {"vlm2", {60 / 255.f, 220 / 255.f, 200 / 255.f}, 0.8f},  // VLM-2 (vlm2_menu.cpp)
     {"neon", {80 / 255.f, 200 / 255.f, 1.f}, 0.9f},     // Neon: the dashboard's blue (its menu too)
     {"show", {0.85f, 0.7f, 1.f}, 0.7f},                 // the Lightshow (ls_show.cpp): all of them, mixed
     {"more", {1.f, 95 / 255.f, 95 / 255.f}, 0.35f},     // ALSO BY LLAMASOFT: a warm red (gold is Trip-A-Tron's)
@@ -467,6 +468,29 @@ void BgVlm(Art& art, float t, float a, float dt) {
   ShowFeedback(fb, 0.95f * a);
 }
 
+// VLM-2: a soft feedback, turning and slowly zooming, fed by a glowing figure - a Lissajous curve of dots whose
+// lobes swell with the bands (VLM-2's flowing lines), mirrored four ways; teal into violet.
+void BgVlm2(Art& art, float t, float a, float dt) {
+  const float k = std::clamp(dt * 60.f, 0.f, 3.f);
+  const float f = std::pow(0.96f, k);
+  const float zoom = std::pow(1.012f + 0.02f * g_mus.pulse, k);
+  SDL_Texture* fb = Feedback(art, zoom, 0.6f * k, {f * 0.97f, f, f}, [&](float fw, float fh) {
+    const float cx = fw / 2, cy = fh / 2;
+    const int n = 48;
+    for (int i = 0; i < n; ++i) {
+      const float s = i / float(n) * 2 * kPi;
+      const float b = g_mus.bands[i % music::kBands];
+      const float r = fh * (0.22f + 0.12f * b);
+      const float x = std::sin(3 * s + t * 0.5f) * r * 1.3f, y = std::sin(2 * s + t * 0.37f) * r;
+      const Col c = Hsl(170 + 100 * (0.5f + 0.5f * std::sin(s + t * 0.3f)), 1, 0.6f);
+      for (int m = 0; m < 4; ++m)
+        Dot(cx + (m & 1 ? -x : x), cy + (m & 2 ? -y : y), 5 + 9 * b, c, 0.8f);
+    }
+  });
+  Fill(0, 0, W(), H(), {0, 0, 0}, 0.6f * a);
+  ShowFeedback(fb, 0.95f * a);
+}
+
 // Neon: a tunnel falling inwards (feedback shrinking), fed by a star of glowing beams whose length is the music's
 // level and rings that flash out on the beats; the dashboard's blues and magentas.
 void BgNeon(Art& art, float t, float a, float dt) {
@@ -496,9 +520,10 @@ void BgNeon(Art& art, float t, float a, float dt) {
   ShowFeedback(fb, a);
 }
 
-// The Lightshow: the five backgrounds in turn, as the show does it - each on for 8 s, crossfading into the next,
+// The Lightshow: the six backgrounds in turn, as the show does it - each on for 8 s, crossfading into the next,
 // with the one after that added faintly underneath (each with its own buffers).
-Art g_show_art[5];
+constexpr int kShowBgs = 6;
+Art g_show_art[kShowBgs];
 
 void BgOne(int k, Art& art, float t, float a, float dt) {
   switch (k) {
@@ -506,15 +531,16 @@ void BgOne(int k, Art& art, float t, float a, float dt) {
     case 1: BgCsp(art, t, a, dt); break;
     case 2: BgTrip(art, t, a, dt); break;
     case 3: BgVlm(art, t, a, dt); break;
+    case 4: BgVlm2(art, t, a, dt); break;
     default: BgNeon(art, t, a, dt); break;
   }
 }
 
 void BgShow(float t, float a, float dt) {
   const float period = 8.f, ph = std::fmod(float(g_time), period) / period;
-  const int cur = int(float(g_time) / period) % 5, nxt = (cur + 1) % 5, under = (cur + 3) % 5;
+  const int cur = int(float(g_time) / period) % kShowBgs, nxt = (cur + 1) % kShowBgs, under = (cur + 3) % kShowBgs;
   const float x = std::clamp((ph - 0.7f) / 0.3f, 0.f, 1.f), k = x * x * (3 - 2 * x);
-  for (int i = 0; i < 5; ++i) {
+  for (int i = 0; i < kShowBgs; ++i) {
     const float wgt = i == cur ? 1 - k : i == nxt ? k : i == under ? 0.3f : 0.f;
     if (wgt * a < 0.01f) {
       g_show_art[i].fb_live = false;
@@ -544,6 +570,7 @@ void Background(size_t i, float t, float a, float dt) {
   else if (id == "csp") BgCsp(art, t, a, dt);
   else if (id == "trip") BgTrip(art, t, a, dt);
   else if (id == "vlm") BgVlm(art, t, a, dt);
+  else if (id == "vlm2") BgVlm2(art, t, a, dt);
   else if (id == "show") BgShow(t, a, dt);
   else if (id == "more") BgMore(t, a);
   else BgNeon(art, t, a, dt);

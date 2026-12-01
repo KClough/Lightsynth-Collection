@@ -3,8 +3,8 @@ Lightsynth Collection - licences, third-party notices and source
 
 OUR CODE
 --------
-The launcher (LightsynthCollection.exe), psychedelia.exe, colourspace.exe, vlm.exe and the tools are this project's
-own code, under the MIT No Attribution licence (LICENSE.txt in this folder: anyone may use it, no conditions).
+The launcher (LightsynthCollection.exe), psychedelia.exe, colourspace.exe, vlm.exe, vlm2.exe and the tools are this
+project's own code, under the MIT No Attribution licence (LICENSE.txt in this folder: anyone may use it, no conditions).
 Trip-A-Tron (Trip-A-Tron\) and Neon (Neon\) are this project's forks of our earlier projects, each with its own
 notices in its folder's licenses\.
 
@@ -34,7 +34,7 @@ THIRD-PARTY SOFTWARE
 
 2. miniaudio 0.11.21 by David Reid - https://github.com/mackron/miniaudio - public domain (Unlicense) or MIT No
    Attribution, at your choice (miniaudio.txt). Listening to the PC's sound; in the launcher, psychedelia.exe,
-   colourspace.exe and vlm.exe.
+   colourspace.exe, vlm.exe and vlm2.exe.
 
 3. Virtual Jaguar (libretro/virtualjaguar-libretro) - https://github.com/libretro/virtualjaguar-libretro - GNU
    General Public License version 3 (VIRTUAL-JAGUAR-GPL-3.txt). Linked into vlm.exe, with our changes. It includes:
@@ -60,13 +60,21 @@ THIRD-PARTY SOFTWARE
    Inc.'s BSD licence: mingw-w64-winpthreads-COPYING.txt) and GCC's runtime libraries (GPL with the GCC Runtime
    Library Exception, which places no conditions on the program they are linked into).
 
+8. VLM2-Nuon by MoparStephen - https://github.com/MoparStephen/VLM2-Nuon - MIT licence (VLM2-Nuon-MIT.txt).
+   vlm2.exe's field feed (how the music reaches VLM-2 each video field) is ported from its runner, including its
+   port of the Jaguar VLM's FFT; his documentation of VLM-2 guided the rest.
+
+9. miniz 3.1 (Rich Geldreich, RAD Game Tools and Valve Software) - MIT licence (miniz-LICENSE.txt). Compiled into
+   vlm2.exe: it reads the firmware zip.
+
 THE LIGHT SYNTHS THEMSELVES
 ---------------------------
 Psychedelia (1984), Colourspace (1985) and Trip-A-Tron (1988): (c) Jeff Minter / Llamasoft. Colourspace for the
 Atari 8-bit was published by Antic. The Virtual Light Machine (1995): Jeff Minter, for Atari Corporation's Jaguar CD;
 the image here (VirtualLightMachine.jag) is mwenge's build (github.com/mwenge/vlm). Neon (2005): Jeff Minter /
-Llamasoft. They are included with the blessing of Jeff Minter and Giles (Llamasoft), who
-want them preserved and played. mwenge's commented disassemblies of Psychedelia and Colourspace and his VLM
+Llamasoft. VLM-2 (2000): Jeff Minter, for VM Labs' Nuon; vlm2.exe is a new program that does what VLM-2 does, its
+effects read from the Samsung DVD-N501 firmware update that you supply - nothing of the firmware is included. They
+are included with the blessing of Jeff Minter and Giles (Llamasoft), who want them preserved and played. mwenge's commented disassemblies of Psychedelia and Colourspace and his VLM
 reconstruction (the Llamasoft Source Code Project, https://mwenge.github.io/llamaSource/) made much of this project
 possible.
 

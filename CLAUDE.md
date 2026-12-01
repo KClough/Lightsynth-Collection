@@ -1,6 +1,6 @@
 # Lightsynth Collection - Jeff Minter's light synths on the PC
 
-Five of Jeff Minter's light synths (1984-2005), each running on modern PCs and reacting to whatever music the PC
+Six of Jeff Minter's light synths (1984-2005), each running on modern PCs and reacting to whatever music the PC
 plays, behind one launcher with a live Lightshow that mixes them. Plan, status and ideas: PLAN.md. Repository:
 https://github.com/jedeyesniv-art/Lightsynth-Collection. Same toolchain and spirit as the Tempest Collection and
 Llamasoft on the ST.
@@ -47,13 +47,15 @@ Edit / Write tools: Python edit scripts in shell heredocs have turned "\n" in C+
 ## Launcher (lightsynth.exe -> LightsynthCollection.exe)
 - src/ls_launcher.cpp (process / focus handling from the Tempest Collection's launcher) + src/ls_view.cpp (3:4 cover
   panels, pixel font, warp). Entries in date order: psy, csp (next to the launcher, --from-launcher), trip
-  (tripatron.exe --program=TRIP.PRG), vlm, neon (neon.exe), the Lightshow, ALSO BY LLAMASOFT. The forks' exes:
+  (tripatron.exe --program=TRIP.PRG), vlm, vlm2 (VLM-2\vlm2.exe), neon (neon.exe), the Lightshow, ALSO BY
+  LLAMASOFT. The forks' exes:
   settings trip_exe / neon_exe, else Trip-A-Tron\ / Neon\ next to the launcher, else ..\tripatron\build\tripatron.exe
   and ..\neon\dist\Neon\neon.exe. Programs start in their own folder; missing exes / cores / disks grey the panel
   with what's missing.
 - Backgrounds: one small light synth per program played by music.cpp (setting react), calm drift in silence: psy =
   blocky four-way mirrored star trails in C64 colours, csp = mirrored lightform rings, trip = spinning polygon /
-  star feedback, vlm = spectrum ring in a zooming feedback, neon = inward tunnel, beat rings.
+  star feedback, vlm = spectrum ring in a zooming feedback, vlm2 = a four-way mirrored Lissajous figure of dots in
+  a turning feedback (teal into violet), neon = inward tunnel, beat rings.
 - X (keyboard H) = the history card (Prog::card). Y (keyboard M) = the manual reader (lsview::DrawManual; >= 82
   columns, long lines wrapped with their indent; up / down + held repeat, left stick smooth, left / right page,
   LB / RB ten pages, Home / End; position kept per manual). manuals\<id>.txt next to the launcher, else
@@ -85,9 +87,15 @@ Edit / Write tools: Python edit scripts in shell heredocs have turned "\n" in C+
   Internet Archive's zip on the window (SDL_EVENT_DROP_FILE; test: --drop=<file>) runs neon.exe
   --neon_install=<file> on a thread: it writes only Neon\game\neon_core.xex (1.3 MB), then the list reloads on Neon
   ("NEON IS READY" or the error).
+- VLM-2's firmware: the panel is greyed ("firmware needed": nuon.zip from www.nuon-dome.com/n501firmware.html, drop
+  it here) until nuon.zip / NUON.CD / nuon.bin is found next to vlm2.exe, in its game\, or Private\[VLM2\] up the
+  tree (FindUp). Drops go through DropInstall (the old NeonInstall, generalised): tries in turn until one exits 0 -
+  .zip: vlm2.exe --install= (exit 2 = not the firmware) then neon.exe --neon_install=; .cd / .bin: VLM-2; .xex:
+  Neon. vlm2.exe --install copies the file as it is to game\nuon.zip / NUON.CD / nuon.bin after LoadFirmware accepts
+  it. The list reloads on the one that took it ("VLM-2 IS READY"). Logs: userdata\<id>_install.txt.
 - Icons: tools/make_icons.py -> res\icons\*.ico, in each program's accent colour (launcher a five-colour pinwheel,
-  Psychedelia mirrored trails, Colourspace lightform rings, Trip-A-Tron a turning star, VLM a spectrum ring, Neon a
-  tunnel); res\<name>.rc (icon + version info); copies in tripatron\res and neon\res.
+  Psychedelia mirrored trails, Colourspace lightform rings, Trip-A-Tron a turning star, VLM a spectrum ring, VLM-2 a
+  Lissajous figure (teal into violet), Neon a tunnel); res\<name>.rc (icon + version info); copies in tripatron\res and neon\res.
 - Panel art: tools/launcher_art.py -> Art\panels\ (git-ignored): psy / csp covers, trip cut from a scan, vlm from a
   vlm.exe shot, neon from a neon.exe window capture (how they were taken is in the script).
 - Tests: build\lightsynth.exe --shot=x.bmp --frames=N --select=i --card=i --scroll=k --music=logs\test120.wav
@@ -98,10 +106,12 @@ Edit / Write tools: Python edit scripts in shell heredocs have turned "\n" in C+
   Private\Neon\dash.xex, settings seeded from Private\seed): LightsynthCollection.exe, README.txt
   (tools/package_readme.txt), art\, steam_art\, manuals\, licenses\, userdata\ (the launcher's); each program in its
   own folder - Psychedelia\, Colourspace\, Virtual Light Machine\ (exe, core DLL, game\ with its disk, system\,
-  licenses\, userdata\), Trip-A-Tron\, Neon\. Without -SkipBuild it builds all three (ours, tripatron, Neon's
+  licenses\, userdata\), VLM-2\ (vlm2.exe, game\ with Private\VLM2\nuon.zip in the local copy only, licenses\ + 
+  VLM2-Nuon-MIT.txt + miniz-LICENSE.txt), Trip-A-Tron\, Neon\. Without -SkipBuild it builds all three (ours, tripatron, Neon's
   packager). userdata folders survive repackaging.
 - -Public [-Version 1.0] = the release: dist\public\LightsynthCollection\ made fresh (empty userdata, no seeds;
-  Trip-A-Tron installs itself from TRIP1.TOS on first run), the four disks in, Neon\game\ empty, README without the
+  Trip-A-Tron installs itself from TRIP1.TOS on first run), the four disks in, Neon\game\ and VLM-2\game\ empty
+  (never re-verified from a public zip since VLM-2 joined, 2026-12-01), README without the
   "Don't share it" line, a scan (fails on .xex / .bin / .pdb / .log / .zip or userdata files; warns on local paths -
   the exes carry only source / PDB paths of the build machine), then LightsynthCollection-<v>.zip (~40 MB).
   Verified from the unpacked zip outside the repo: Neon greyed with the instructions, --drop of dash.xex installs
@@ -120,13 +130,13 @@ Edit / Write tools: Python edit scripts in shell heredocs have turned "\n" in C+
   process of that exe.
 
 ## The Lightshow (src/ls_show.cpp, the director)
-- A panel (id "show": lilac; background = the five backgrounds in turn; cover = the five panels as slanting bands).
+- A panel (id "show": lilac; background = the six backgrounds in turn; cover = the six panels as slanting bands).
   mix_capture.cpp: Windows.Graphics.Capture (C++/WinRT, Windows SDK 10.0.26100) captures each synth's window on the
   GPU into an SDL texture, cropped to the client area (DWM extended frame bounds). The renderer must be "direct3d11"
   with SDL_HINT_RENDER_DIRECT3D_THREADSAFE (else the free-threaded frame pool fails with E_NOINTERFACE; any other
   renderer and the panel says "can't run on this PC"); COM is MTA (CoInitializeEx before SDL). Captures stay live
   while covered or off-screen (past the virtual screen's right edge, WS_EX_TOOLWINDOW, bottom of the z-order).
-- One synth on air, the next started its warm-up + 3 s before it is due (Warmup(): VLM 3, Neon 4, csp 7, psy 8,
+- One synth on air, the next started its warm-up + 3 s before it is due (Warmup(): VLM / VLM-2 3, Neon 4, csp 7, psy 8,
   trip 10 s), off-screen 1280x720, own userdata (userdata\lightshow\), all in a job object (killed with the show or
   the launcher). Order: a shuffled bag (all come round before any repeats, never the one on air). After
   show_seconds (default 40) it waits for a moment (sections as performer.cpp): drop = burst (new one added at full,
@@ -173,8 +183,10 @@ Edit / Write tools: Python edit scripts in shell heredocs have turned "\n" in C+
   --neon_show_pad) written every frame (on_air, sticks, held). The launcher gives it only to an exe whose text has
   "show pad: %s" in it (Neon: the option's help text). Right stick: Psychedelia / Colourspace = the four pushes;
   VLM = the Jaguar d-pad with vlm_mode ($1AE02A) = 1 (symadj moves the interactor pixcon / piycon only in VLM mode;
-  about 40 of 72 effects follow it); Trip-A-Tron = the spirograph or a starfield's flight; Neon = both sticks are its
-  camera (the mixer's size / glow ease to none while it is on air). Held (A): VLM no auto change, Psychedelia /
+  about 40 of 72 effects follow it); VLM-2 = its stick (parameters 1 / 2), added to the pad's (vlm2_menu StickSum;
+  149 of 152 effects change with it: VLM2_STICK=x,y in vlm2test --engine); Trip-A-Tron = the spirograph or a
+  starfield's flight; Neon = both sticks are its
+  camera (the mixer's size / glow ease to none while it is on air). Held (A): VLM / VLM-2 no auto change, Psychedelia /
   Colourspace full music -> pulse, Trip-A-Tron no scene / palette / effect changes.
 - Tests: build\lightsynth.exe --lightshow --music=logs\drop.wav --show-len=12 --show-quit=90 --show-shot=S:x.bmp
   --show-tr=cut|crossfade|burst|lighten|duet|wipe[:shape] --show-only=trip[,psy] --show-full; LS_SHOW_NO_POS=1;
@@ -388,16 +400,21 @@ Edit / Write tools: Python edit scripts in shell heredocs have turned "\n" in C+
   saved (effect), --effect= overrides; stderr logs each change. Firmware: --firmware=, else nuon.zip / NUON.CD /
   any zip or .cd holding it (read straight from the zip, as downloaded from www.nuon-dome.com/n501firmware.html)
   next to the exe or in game\, or Private\VLM2\ up the tree; without one the window says what to get and where to
-  put it. Icon / version: res\vlm2.rc (the VLM's icon for now; without them Defender's ML flagged the bare exe,
+  put it. Icon / version: res\vlm2.rc (its own icon; without them Defender's ML flagged the bare exe,
   DefenseEvasion.A!ml).
-  Controls (vlm2_menu.h): d-pad left / right effect, up / down +-10 (repeat when held), left stick = VLM-2's stick
-  (parameters 1 / 2, -128..127, up +); bindable (defaults) LB / RB effect, Y random, A / Start auto change cycle, X
+  Controls (vlm2_menu.h): d-pad left / right effect, up / down +-10 (repeat when held), both sticks = VLM-2's one
+  stick (parameters 1 / 2, -128..127, up +; added and clamped - StickSum - so they reach further together and cancel
+  against each other; the Lightshow's right stick adds the same way); bindable (defaults) LB / RB effect, Y random, A / Start auto change cycle, X
   beat detection cycle, B remaster on / off. Keys: arrows, R / Space random, A / Enter auto, B beat, H remaster,
   F 60 / 20, W widescreen, D trails, F11, Esc menu.
   Tests: --headless --frames=N --music= --effect=E --shot=F:x.bmp [--hd=WxH --fps=20 --hd-cpu] (no settings);
   window: --winsize=WxH --menu=F (open, every section, at shown frame F) --frameshot=F:x.bmp (then quits).
-  Not yet: effect names, its own icon, launcher panel (+ the nuon-dome link, drop to install), show pad,
-  packaging (firmware user-supplied). No CRT++ (the owner: the effects are trails already).
+  The Lightshow: --showcase (no pad / keys / menu / text; remastered, widescreen, 60; a random effect, a new one
+  every 30 s, random; the last effect not saved), --showcase-pos=X,Y (made hidden + not focusable, WS_EX_TOOLWINDOW,
+  placed, shown - as vlm.exe), --showcase-fit (ignored: the remaster fills the window), --show-pad=<name> (right
+  stick -> VLM-2's stick, held -> no auto change). --install=<file>: see the launcher's DropInstall.
+  Launcher panel: Art\panels\vlm2.png (tools/launcher_art.py: effect 76 at 1600 x 1200, the middle 3:4), accent teal.
+  Not yet: effect names. No CRT++ (the effects are trails already).
 - High resolution / 60 a second / widescreen (src/vlm2_hd.*, our code): the exact renderer keeps running at 176 x 120
   (all the state: bank, local memory, the quirks; 0.5 ms) and, with Ctx::hd set, each pixel routine also notes what
   it drew as a resolution-free command (HdCmd: feedback map, warp, layer copy / texture / fill, soft line, soft disc;
@@ -423,14 +440,14 @@ Edit / Write tools: Python edit scripts in shell heredocs have turned "\n" in C+
   turns (94-99: -60 deg + zoom 1.66, a six-way kaleidoscope that stands still at 20 a second; 123-131 sweep their
   turn up to 160 deg). The share of the move a preview shows fades from all at a 20 deg turn a frame to none at 45
   (kSmoothTurn / kStepTurn) so a sweeping turn doesn't switch mode. Part of such a step twisted the picture back and
-  forth and flashed inverted colours (the owner saw it in 94-100: the T3K level 3 "kaleidoscope" was the same kind
+  forth and flashed inverted colours (seen in 94-100: the T3K level 3 "kaleidoscope" was the same kind
   of bug - a step's angle split across presents). The N501 frames themselves were right all along (bit-exact). Tried first and dropped: three chained sub-steps with roots (zoom^(1/3), every keep^(1/3)) - the
   draws interleaved with the decay settle at other levels (dimmer lines, other colours) and overshoots (keep < 0) have
   no real root. Widescreen: Configure(w, h, aspect) - the canvas reaches past the view left and right
   (176 * aspect / (4/3) view pixels). In 4:3 a feedback source outside the buffer takes the edge colour, as on the
   N501; on a wider canvas there's no such test (Canvas::Inside) - its far corners are 159 view pixels from the
   centre (4:3: 106), so a zoom with a turn pulled them from far past the 120 rows: big edge-colour wedges, fed back
-  and turned each frame, dark blades sweeping out of the edges (the owner saw it in effect 52: x 1.32, 17 deg a
+  and turned each frame, dark blades sweeping out of the edges (effect 52: x 1.32, 17 deg a
   frame); now they continue the picture's edge. Layer 1.2's quadratic texture coordinates run straight on (the
   slope at the edge) past the N501's own pixels (TexPoly): carried on, the quadratic repeated the texture faster and
   faster toward the sides.

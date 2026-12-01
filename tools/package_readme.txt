@@ -25,14 +25,20 @@ The programs
   Colourspace (1985, Atari 800)       colourspace.exe - the original disk on an emulated Atari 800 (Atari800)
   Trip-A-Tron (1988, Atari ST)        Trip-A-Tron\tripatron.exe - the original on an emulated Atari ST
   Virtual Light Machine (1995, Jaguar CD)   vlm.exe - the VLM core on an emulated Jaguar (Virtual Jaguar)
+  VLM-2 (2000, Nuon DVD players)      VLM-2\vlm2.exe - VLM-2 rebuilt natively, remastered (high resolution, 60 a
+                                      second, widescreen; its settings turn that off for the Nuon's own picture)
   Neon (2005, Xbox 360)               Neon\neon.exe - Neon, native on the PC
-  Lightshow                           all five mixed live like a TV vision mixer, the changes chosen by the music
+  Lightshow                           all of them mixed live like a TV vision mixer, the changes chosen by the music
 
 Neon needs one file you supply: dash.xex of the Xbox 360 "Blades" dashboard, version 2.0.1888. The Internet
 Archive has it: https://archive.org/details/xbox360dashboardxexformat - download "Xbox 360 Dashboard.zip" (607
 MB) and drop it on the launcher's window (or just its Dashboards\Blades\dash.xex). The launcher takes out only
 the part Neon needs (Neon\game\neon_core.xex, 1.3 MB); nothing else from the zip is kept, and the zip can go.
-Until then Neon's panel is greyed out and the Lightshow plays the other four.
+Until then Neon's panel is greyed out and the Lightshow plays without it.
+
+VLM-2 needs the Samsung DVD-N501's firmware update, which you supply: download nuon.zip from
+http://www.nuon-dome.com/n501firmware.html and drop it on the launcher's window (no need to unzip it). VLM-2 reads
+its effects straight from it (a copy goes in VLM-2\game\). Until then its panel is greyed out.
 
 In the Lightshow (play with it any time; let go and it springs back)
   Left stick left / right    smaller (mirrored tiles, a kaleidoscope) / bigger
@@ -46,12 +52,13 @@ In the Lightshow (play with it any time; let go and it springs back)
                                Psychedelia / Colourspace: right pulse, left slow-mo, up rush, down shrink
                                Trip-A-Tron: places the light (spirograph); in a starfield, flies it
                                Virtual Light Machine: its Hyperdelic Interactor (about half the effects follow it)
+                               VLM-2: its joystick (nearly every effect follows it)
   While Neon is on air both sticks are its own camera: left = zoom (up / down) and roll (left / right), right =
   tumble the scene; let go and Neon's automatic camera squares it up again.
 
 Each listens to the PC's sound output (whatever is playing: Spotify, YouTube, a music player...). Play some music,
-then start one. Psychedelia, Colourspace and the VLM return to the launcher from their menus (Back / Esc: Return to
-launcher); Trip-A-Tron through its menu's Quit; Neon with Esc twice (or Start + Back).
+then start one. Psychedelia, Colourspace, the VLM and VLM-2 return to the launcher from their menus (Back / Esc:
+Return to launcher); Trip-A-Tron through its menu's Quit; Neon with Esc twice (or Start + Back).
 
 In a program
   Psychedelia, Colourspace and Trip-A-Tron share one pad layout: left stick moves the light, RT paints (half
@@ -61,14 +68,18 @@ In a program
   push the live settings out from the preset (pulse, slow-mo, rush, shrink); Trip-A-Tron's places the light
   (spirograph). The PC keyboard is the machine's keyboard (F10 menu).
   VLM: d-pad effect and bank, Y random, Start automatic changes, A B X = the Jaguar's A B C, Back the menu.
+  VLM-2: d-pad effect (up / down ten at a time), both sticks its joystick (added together: further when they agree,
+  cancelling when they don't), Y random, A / Start automatic changes, X beat detection, B remaster on / off, Back
+  the menu (resolution for slower PCs, widescreen, change timer in 10 s steps).
   Trip-A-Tron also: hold LB / RB for the effect / symmetry wheels, Y the Control Panel (held: the plot stages),
   X stops the patterns, L3 held the right mouse button. Its menu lists every control.
   Neon: d-pad preset and bank, Back the readout, drop music files on its window to play them.
 
 Folders
-  Psychedelia\, Colourspace\, Virtual Light Machine\, Trip-A-Tron\, Neon\
+  Psychedelia\, Colourspace\, Virtual Light Machine\, VLM-2\, Trip-A-Tron\, Neon\
                one folder per program: its exe, game\ (its disk: Psychedelia's .d64, Colourspace A.atr,
-               VirtualLightMachine.jag, Trip-A-Tron's; Neon's neon_core.xex once you supply dash.xex),
+               VirtualLightMachine.jag, Trip-A-Tron's; VLM-2's nuon.zip and Neon's neon_core.xex once you supply
+               them),
                licenses\, userdata\
   art\         the launcher's panels
   steam_art\   Steam library art for Add to Steam (capsule, wide, hero, logo; by hand: right-click the
@@ -88,4 +99,4 @@ Licences
   with the blessing of Jeff Minter and Giles. Each program's folder has its own licenses\ (Neon's third-party
   notices are in Neon\licenses\).
 
-This is a local copy: Neon's file in it was made from your own dashboard file. Don't share it.
+This is a local copy: Neon's file and VLM-2's firmware in it come from your own copies. Don't share it.

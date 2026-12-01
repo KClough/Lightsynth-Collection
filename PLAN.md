@@ -37,7 +37,7 @@ Not in the collection (yet):
 ## VLM-2: next (agreed 2026-12-01, in this order)
 1. DONE 2026-12-01 (src/vlm2_gpu; CLAUDE.md "The HD replay on the GPU"): one compute dispatch a replay, all 152
    effects checked against the CPU renderer, ~15x faster; the 1080-row cap lifted on the GPU (2160); half-float
-   canvases (frames exact). Left for later (the owner: not needed yet): 120 a second; a Steam Deck test (expected
+   canvases (frames exact). Left for later: 120 a second; a Steam Deck test (expected
    fine). The plan as agreed:
    GPU renderer for the HD picture (the CPU one keeps ~5 of 16 threads busy at 1280 x 720 / 60; a Steam Deck has
    8 slower ones; 4K is capped at 1080 rows now).
@@ -63,11 +63,12 @@ Not in the collection (yet):
      (expect only float noise; any structure = a port bug), over the HD survey effects (logs\hdsurvey) at 20 and 60;
      timing per frame. Keep the CPU renderer as reference and fallback (no GPU device / --hd-cpu).
    - Then: 120 Hz (Preview takes any t already: 5 previews + the frame per 1/20 s) and no --hd-max cap by default.
-2. Collection integration: settings menu (DONE 2026-12-01: src/vlm2_menu - auto change off / music / timer in 10 s
-   steps, beat detection, remaster on / off = as the Nuon, resolution, widescreen, 60 / 20, trails), effect names (as vlm_fx kNames, from contact sheets of all 152), launcher panel
-   (cover, history card, the nuon-dome link, drop nuon.zip on the window to install it - as Neon's dash.xex),
-   Lightshow (--showcase, show pad: right stick = VLM-2's stick), icon, packaging (firmware user-supplied, never
-   shipped).
+2. Collection integration. DONE 2026-12-01: settings menu (src/vlm2_menu - auto change off / music / timer in 10 s
+   steps, beat detection, remaster on / off = as the Nuon, resolution, widescreen, 60 / 20, trails); launcher panel
+   (cover, history card, greyed with the nuon-dome link until the firmware is there, drop nuon.zip to install it);
+   Lightshow (--showcase, show pad: the right stick = VLM-2's stick); both pad sticks drive VLM-2's one stick
+   (added); its icon; packaging (firmware user-supplied: local copy only). Left: effect names (as vlm_fx kNames, from contact
+   sheets of all 152), a -Public package verified from the unpacked zip with VLM-2 in it.
 3. Open: an exact engine-vs-vlm2rec test from a full snapshot (start values, effect change - VLMChangeEffect
    $805D8370 not read yet); auto change modes 1 / 2 untested against the N501.
 

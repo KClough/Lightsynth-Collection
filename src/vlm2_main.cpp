@@ -16,7 +16,12 @@
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>  // (the Lightshow: our window as a tool window)
+
 #include <algorithm>
+#include <climits>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -30,6 +35,7 @@
 #include "music.h"
 #include "runlog.h"
 #include "settings.h"
+#include "show_pad.h"
 #include "vlm2_engine.h"
 #include "vlm2_firmware.h"
 #include "vlm2_hd.h"
@@ -79,7 +85,7 @@ fs::path ExeDir() {
 }
 
 fs::path FindFirmware() {
-  const char* names[] = {"nuon.zip", "NUON.CD"};
+  const char* names[] = {"nuon.zip", "NUON.CD", "nuon.bin"};
   const fs::path exe = ExeDir();
   for (const fs::path& d : {exe, exe / "game"})
     for (const char* n : names)
@@ -136,6 +142,12 @@ int main(int argc, char** argv) {
   int frames = -1, effect = -1, hd_w = 0, hd_h = 0, win_w = 0, win_h = 0, menu_frame = -1;
   bool hd_cpu = false;
   int hd_steps = 3;  // headless: 3 = 60 pictures a second, 1 = the N501's 20
+  // --showcase: the Lightshow - no pad, keys, menu or text; a random effect at once, a new one every 30 s, the
+  // remaster on. --showcase-pos=X,Y: the window made there (off-screen), hidden until placed, never focused, no
+  // taskbar button (as the VLM's). --show-pad=<name>: the viewer's right stick = VLM-2's stick (show_pad.h).
+  bool showcase = false;
+  int show_x = INT_MIN, show_y = 0;
+  std::string install;  // --install=<file>: the launcher's drop - the firmware into game\ (exit 0), or why not (2)
   std::map<int, std::string> shots, frameshots;
   std::vector<std::pair<std::string, std::string>> sets;
   for (int i = 1; i < argc; ++i) {
@@ -151,6 +163,11 @@ int main(int argc, char** argv) {
     else if (Arg(argv[i], "--from-launcher", v)) from_launcher = true;
     else if (Arg(argv[i], "--winsize", v)) sscanf(v.c_str(), "%dx%d", &win_w, &win_h);
     else if (Arg(argv[i], "--menu", v)) menu_frame = atoi(v.c_str());
+    else if (Arg(argv[i], "--showcase", v)) showcase = true;
+    else if (Arg(argv[i], "--showcase-pos", v)) sscanf(v.c_str(), "%d,%d", &show_x, &show_y);
+    else if (Arg(argv[i], "--showcase-fit", v)) {}  // (the remaster fills any window: nothing to fit)
+    else if (Arg(argv[i], "--show-pad", v)) show_pad::Open(v);
+    else if (Arg(argv[i], "--install", v)) install = v;
     else if (Arg(argv[i], "--set", v)) {
       const size_t e = v.find('=');
       if (e != std::string::npos) sets.emplace_back(v.substr(0, e), v.substr(e + 1));
@@ -160,6 +177,28 @@ int main(int argc, char** argv) {
       auto& m = strncmp(argv[i], "--frameshot", 11) == 0 ? frameshots : shots;
       if (c != std::string::npos) m[atoi(v.substr(0, c).c_str())] = v.substr(c + 1);
     }
+  }
+
+  if (!install.empty()) {  // the launcher's drop: a copy of the file, as it is, in game\ - if it holds the firmware
+    const fs::path src = fs::u8path(install);
+    vlm2::Firmware f;
+    std::string why;
+    if (!vlm2::LoadFirmware(src, f, why)) {
+      fprintf(stderr, "That isn't the Samsung DVD-N501 firmware update (%s)\n", why.c_str());
+      return 2;
+    }
+    std::string ext = src.extension().string();
+    for (char& c : ext) c = char(tolower(c));
+    const fs::path dst = ExeDir() / "game" / (ext == ".cd" ? "NUON.CD" : ext == ".zip" ? "nuon.zip" : "nuon.bin");
+    std::error_code ec;
+    fs::create_directories(dst.parent_path(), ec);
+    if (!fs::equivalent(src, dst, ec)) fs::copy_file(src, dst, fs::copy_options::overwrite_existing, ec);
+    if (ec) {
+      fprintf(stderr, "Couldn't copy it into %s: %s\n", dst.parent_path().u8string().c_str(), ec.message().c_str());
+      return 3;
+    }
+    fprintf(stderr, "VLM-2 is ready (%s)\n", dst.filename().u8string().c_str());
+    return 0;
   }
 
   vlm2::Engine eng;
@@ -226,11 +265,27 @@ int main(int argc, char** argv) {
   if (from_launcher) runlog::Start(udir, "vlm2");
   settings::SetDefaultText(kDefaults);
   settings::Load((udir / "vlm2_settings.txt").string());
+  if (showcase)  // (this run only)
+    for (const auto& [k, val] : {std::pair<const char*, const char*>{"show_names", "0"}, {"fullscreen", "0"},
+                                 {"auto_change", "timer"}, {"auto_seconds", "30"}, {"auto_order", "random"},
+                                 {"remaster", "1"}, {"widescreen", "1"}, {"smooth", "1"}, {"resolution", "auto"}})
+      settings::Set(k, val);
   for (auto& [k, val] : sets) settings::Set(k, val);
 
   const bool test_window = win_w > 0 && win_h > 0;
+  const bool placed = show_x != INT_MIN;
   SDL_Window* win = SDL_CreateWindow("VLM-2", test_window ? win_w : 1280, test_window ? win_h : 720,
-                                     SDL_WINDOW_RESIZABLE);
+                                     SDL_WINDOW_RESIZABLE |
+                                         (placed ? SDL_WINDOW_HIDDEN | SDL_WINDOW_NOT_FOCUSABLE : 0));
+  if (win && placed) {  // the Lightshow: off-screen from the start (the launcher never moves it)
+    // a tool window (no taskbar button), set while hidden, in our own process - not SDL's UTILITY flag: that makes
+    // an owned window (a hidden parent), which the launcher's search for our window passes over
+    if (HWND h = static_cast<HWND>(
+            SDL_GetPointerProperty(SDL_GetWindowProperties(win), SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr)))
+      SetWindowLongPtrW(h, GWL_EXSTYLE, (GetWindowLongPtrW(h, GWL_EXSTYLE) | WS_EX_TOOLWINDOW) & ~WS_EX_APPWINDOW);
+    SDL_SetWindowPosition(win, show_x, show_y);
+    SDL_ShowWindow(win);
+  }
   // SDL's GPU renderer (D3D12; DXIL shaders): its device draws the HD picture too, straight into a texture it shows
   SDL_Renderer* ren = nullptr;
   {
@@ -247,11 +302,11 @@ int main(int argc, char** argv) {
   fprintf(stderr, "vlm2: renderer %s, HD picture on the %s\n", SDL_GetRendererName(ren), hd.OnGpu() ? "GPU" : "CPU");
   const int row_cap = hd.OnGpu() ? 2160 : 1080;
   vlm2_menu::Install(from_launcher, hd.OnGpu());
-  if (!test_window && settings::Num("fullscreen", 1) != 0) SDL_SetWindowFullscreen(win, true);
+  if (!test_window && !showcase && settings::Num("fullscreen", 1) != 0) SDL_SetWindowFullscreen(win, true);
 
-  // the effect: --effect, else the last one, else at random
+  // the effect: --effect, else the last one (not in the Lightshow), else at random
   if (loaded) {
-    const int last = int(settings::Num("effect", -1));
+    const int last = showcase ? -1 : int(settings::Num("effect", -1));
     eng.SetEffect(effect >= 0 ? effect % eng.EffectCount()
                   : last >= 0 && last < eng.EffectCount() ? last
                                                            : int(SDL_rand(eng.EffectCount())));
@@ -344,6 +399,7 @@ int main(int argc, char** argv) {
   uint32_t prev_held = 0;
   int last_effect = eng.Effect(), shown = 0;
   double timer = 0;  // seconds of music since the last change (the auto change timer)
+  bool show_held = false;  // the Lightshow's viewer holds us on air: no auto change
   std::string last_mode = settings::Str("auto_change", "off");
   while (run) {
     SDL_Event e;
@@ -353,12 +409,12 @@ int main(int argc, char** argv) {
         case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED: place(); break;
         case SDL_EVENT_WINDOW_FOCUS_GAINED: SDL_HideCursor(); break;
         case SDL_EVENT_WINDOW_FOCUS_LOST: SDL_ShowCursor(); break;
-        case SDL_EVENT_GAMEPAD_ADDED: if (!pad) pad = SDL_OpenGamepad(e.gdevice.which); break;
+        case SDL_EVENT_GAMEPAD_ADDED: if (!pad && !showcase) pad = SDL_OpenGamepad(e.gdevice.which); break;
         case SDL_EVENT_GAMEPAD_REMOVED:
           if (pad && SDL_GetGamepadID(pad) == e.gdevice.which) { SDL_CloseGamepad(pad); pad = nullptr; }
           break;
         case SDL_EVENT_KEY_DOWN:
-          if (e.key.repeat) break;
+          if (e.key.repeat || showcase) break;  // (the Lightshow: no input)
           if (e.key.key == SDLK_F11) set_fullscreen(!(SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN));
           else if (menu::IsOpen()) break;
           else if (e.key.key == SDLK_ESCAPE) menu::Open();
@@ -371,7 +427,7 @@ int main(int argc, char** argv) {
     }
     const uint64_t now = SDL_GetTicksNS();
     {  // the menu: Back opens it; while open it has the pad and keys
-      const bool back = pad && SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_BACK);
+      const bool back = !showcase && pad && SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_BACK);
       const uint32_t held = controls::Held(pad), pressed = held & ~prev_held;
       prev_held = held;
       if (!menu::IsOpen() && back && !prev_back) menu::Open();
@@ -386,7 +442,16 @@ int main(int argc, char** argv) {
           default: break;
         }
       } else {
-        const vlm2_menu::Commands c = vlm2_menu::Read(pad, SDL_GetKeyboardState(nullptr), now);
+        vlm2_menu::Commands c;
+        if (!showcase) c = vlm2_menu::Read(pad, SDL_GetKeyboardState(nullptr), now);
+        // The Lightshow's viewer (--show-pad): its right stick is VLM-2's stick too (added, as the pad's two);
+        // held on air (A): no auto change.
+        show_held = false;
+        if (show_pad::Block sp; show_pad::Read(&sp)) {
+          c.stick_x = vlm2_menu::StickSum(c.stick_x, int(std::lround(sp.rx * 127)));
+          c.stick_y = vlm2_menu::StickSum(c.stick_y, int(std::lround(sp.ry * 127)));
+          show_held = sp.held != 0;
+        }
         if (c.effect_step) step(c.effect_step);
         if (c.random) random();
         if (c.cycle_auto) {
@@ -409,7 +474,7 @@ int main(int argc, char** argv) {
     apply_look();
     const std::string mode = settings::Str("auto_change", "off");
     if (mode != last_mode) { last_mode = mode; timer = 0; }
-    eng.SetAutoChange(mode == "music" ? 1 : 0);
+    eng.SetAutoChange(mode == "music" && !show_held ? 1 : 0);
     eng.SetBeatMode(std::clamp(int(settings::Num("beat_detect", 2)), 0, 2));
 
     // the fields due (VLM-2 keeps its own 60 Hz clock; a long stall skips ahead)
@@ -419,7 +484,7 @@ int main(int argc, char** argv) {
       fresh |= field();
       fresh_hd |= eng.HdFresh();
       next += field_ns;
-      if (mode == "timer" && !silent) timer += 1.0 / 60;  // (the timer waits while nothing plays)
+      if (mode == "timer" && !silent && !show_held) timer += 1.0 / 60;  // (the timer waits while nothing plays)
     }
     if (loaded && mode == "timer" && timer >= std::clamp(settings::Num("auto_seconds", 60), 10.0, 3600.0)) {
       if (settings::Str("auto_order", "random") == "next") step(1);
@@ -429,7 +494,7 @@ int main(int argc, char** argv) {
       last_effect = eng.Effect();
       fprintf(stderr, "vlm2: effect %d (%.1f s)\n", last_effect, double(now) * 1e-9);
       timer = 0;
-      settings::Save("effect", std::to_string(last_effect));
+      if (!showcase) settings::Save("effect", std::to_string(last_effect));
       show_effect();
     }
 
@@ -481,7 +546,7 @@ int main(int argc, char** argv) {
       SDL_SetRenderScale(ren, 1, 1);
     }
     if (menu::Shown()) menu::Draw(ren, ow, oh);
-    menu::DrawToast(ren, ow, oh, SDL_GetTicksNS());
+    if (!showcase) menu::DrawToast(ren, ow, oh, SDL_GetTicksNS());  // (the Lightshow: the picture only)
     ++shown;
     if (shown == menu_frame) menu::Open(true);
     if (auto s = frameshots.find(shown); s != frameshots.end()) {

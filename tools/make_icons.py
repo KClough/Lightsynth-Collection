@@ -3,7 +3,7 @@ r"""The collection's program icons, drawn in code (our own art: no cover or scre
 One per program, in its accent colour (src/ls_view.cpp kStyles, the menus' accents), each a small light synth in
 the spirit of its launcher background: Psychedelia blocky four-way mirrored trails (C64 green), Colourspace
 mirrored lightform rings (orange), Trip-A-Tron a spinning polygon star (gold), the VLM a spectrum ring (pink),
-Neon an inward tunnel (blue), the launcher the five colours as one spiral. Drawn at 1024 px on a dark rounded
+VLM-2 a flowing Lissajous figure of soft dots (teal into violet), Neon an inward tunnel (blue), the launcher the five colours as one spiral. Drawn at 1024 px on a dark rounded
 square, scaled down with a little extra glow for the small sizes; saved with 16-256 px images.
 
   python -I tools/make_icons.py      (needs Pillow)
@@ -18,7 +18,7 @@ SIZES = [16, 24, 32, 48, 64, 128, 256]
 
 COL = {
     'psy': (102, 255, 128), 'csp': (255, 140, 51), 'trip': (255, 210, 60),
-    'vlm': (255, 120, 220), 'neon': (80, 200, 255), 'show': (217, 178, 255),
+    'vlm': (255, 120, 220), 'vlm2': (60, 220, 200), 'neon': (80, 200, 255), 'show': (217, 178, 255),
 }
 
 def mix(c, k):   # towards white (k > 0) or black (k < 0)
@@ -124,6 +124,26 @@ def vlm():
         d.ellipse((cx - r, cy - r, cx + r, cy + r), outline=tuple(int(v * k) for v in mix(c, 0.2)), width=16)
     return im
 
+def vlm2():
+    c = COL['vlm2']; violet = (150, 110, 255); im = layer(); d = ImageDraw.Draw(im)
+    cx = cy = S // 2
+    # VLM-2's flowing lines: a 3:2 Lissajous figure drawn as a ribbon of soft dots, teal shading into violet, its
+    # echo a little smaller and dimmer behind it (the feedback), a bright heart
+    def figure(scale, k_all, width):
+        n = 220
+        pts = []
+        for j in range(n + 1):
+            t = 2 * math.pi * j / n
+            pts.append((cx + 380 * scale * math.sin(3 * t + 0.5), cy + 330 * scale * math.sin(2 * t)))
+        for j in range(n):
+            u = 0.5 + 0.5 * math.sin(2 * math.pi * j / n)
+            col = tuple(int((a + (b - a) * u) * k_all) for a, b in zip(c, violet))
+            d.line((pts[j], pts[j + 1]), fill=col, width=width)
+    figure(0.72, 0.35, 26)
+    figure(1.0, 1.0, 46)
+    d.ellipse((cx - 50, cy - 50, cx + 50, cy + 50), fill=mix(c, 0.75))
+    return im
+
 def neon():
     c = COL['neon']; im = layer(); d = ImageDraw.Draw(im)
     cx = cy = S // 2
@@ -158,10 +178,11 @@ def show():
 
 if __name__ == '__main__':
     for name, fn in [('lightsynth', show), ('psychedelia', psy), ('colourspace', csp), ('tripatron', trip),
-                     ('vlm', vlm), ('neon', neon)]:
+                     ('vlm', vlm), ('vlm2', vlm2), ('neon', neon)]:
         finish(fn(), name)
-    sheet = Image.new('RGBA', (6 * 256 + 5 * 16, 256 + 16 + 64), (40, 40, 48, 255))
-    for i, name in enumerate(['lightsynth', 'psychedelia', 'colourspace', 'tripatron', 'vlm', 'neon']):
+    names = ['lightsynth', 'psychedelia', 'colourspace', 'tripatron', 'vlm', 'vlm2', 'neon']
+    sheet = Image.new('RGBA', (len(names) * 272 - 16, 256 + 16 + 64), (40, 40, 48, 255))
+    for i, name in enumerate(names):
         big = Image.open(os.path.join(OUT, name + '.png'))
         sheet.paste(big, (i * 272, 0), big)
         ico = Image.open(os.path.join(OUT, name + '.ico'))

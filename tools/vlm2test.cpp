@@ -857,6 +857,11 @@ static int EngineTest(const fs::path& firmware, const fs::path& music, int effec
   std::string err;
   if (!eng.Load(firmware, err)) { fprintf(stderr, "engine: %s\n", err.c_str()); return 1; }
   eng.SetEffect(effect);
+  if (const char* st = getenv("VLM2_STICK")) {  // VLM2_STICK=x,y: VLM-2's stick held (-128..127, up +)
+    int x = 0, y = 0;
+    sscanf(st, "%d,%d", &x, &y);
+    eng.SetStick(x, y);
+  }
   vlm2::HdRenderer hd;
   std::vector<uint8_t> hd_rgba, hd_rgb;
   double hd_ms = 0;

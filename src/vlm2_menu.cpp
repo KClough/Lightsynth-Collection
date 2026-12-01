@@ -68,7 +68,7 @@ void Install(bool from_launcher, bool on_gpu) {
   p.Header("CONTROLS");
   p.Info("D-pad left / right", "Effect");
   p.Info("D-pad up / down", "Ten effects on / back");
-  p.Info("Left stick", "VLM-2's joystick (moves many effects)");
+  p.Info("Sticks", "VLM-2's joystick - both add up (moves many effects)");
   p.Info("Keys", "Arrows, R random, A auto, B beat, H remaster");
   p.Info("Back / Esc", "This menu");
   p.Binds();
@@ -83,11 +83,10 @@ Commands Read(SDL_Gamepad* pad, const bool* keys, uint64_t now) {
   auto fn = [&](int f) { return controls::FnHeld(held, f); };
   auto key = [&](SDL_Scancode s) { return keys && keys[s]; };
   auto button = [&](SDL_GamepadButton b) { return pad && SDL_GetGamepadButton(pad, b); };
-  if (pad) {
+  if (pad) {  // both sticks are VLM-2's one stick, added: together they reach further, against each other they cancel
     auto ax = [&](SDL_GamepadAxis a) { return int(SDL_GetGamepadAxis(pad, a)) / 256; };  // -128..127
-    const int y = -ax(SDL_GAMEPAD_AXIS_LEFTY);  // up = positive
-    c.stick_x = ax(SDL_GAMEPAD_AXIS_LEFTX);
-    c.stick_y = y > 127 ? 127 : y;
+    c.stick_x = StickSum(ax(SDL_GAMEPAD_AXIS_LEFTX), ax(SDL_GAMEPAD_AXIS_RIGHTX));
+    c.stick_y = StickSum(-ax(SDL_GAMEPAD_AXIS_LEFTY), -ax(SDL_GAMEPAD_AXIS_RIGHTY));  // up = positive
   }
   static Repeat next, prev, next10, prev10;
   if (next.Fire(fn(kNextFx) || button(SDL_GAMEPAD_BUTTON_DPAD_RIGHT) || key(SDL_SCANCODE_RIGHT), now)) c.effect_step = 1;

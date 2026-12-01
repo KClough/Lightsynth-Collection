@@ -144,6 +144,20 @@ const std::vector<Prog>& Progs() {
         "random, Start automatic changes, A B C the envelope triggers; the keypad works as on the Jaguar.",
         "Source: mwenge's reconstructed source (github.com/mwenge/vlm)."},
        "vlm.exe", nullptr, {}, "--from-launcher", "Virtual Light Machine"},
+      {"vlm2", "VLM-2", "2000 - NUON DVD PLAYERS", "JEFF MINTER - VM LABS",
+       "THE NUON'S LIGHT SYNTH: 152 EFFECTS INSIDE A DVD PLAYER",
+       {"The Virtual Light Machine's successor, written by Jeff Minter for VM Labs' Nuon - a media processor built "
+        "into DVD players such as Samsung's DVD-N501. Put a music CD in the player and VLM-2 turned it into light: "
+        "152 effects of feedback, flowing lines, discs and warps, steered by the music's spectrum and beats, the "
+        "remote choosing effects and the controller's stick playing them.",
+        "Here: VLM-2 rebuilt natively from what the player's firmware does - every effect drawn pixel for pixel as "
+        "the N501 drew it, listening to the music the PC plays - then remastered: drawn again at the screen's "
+        "resolution, 60 pictures a second and widescreen. The settings turn all that off for the Nuon's own 176 x "
+        "120 picture. It needs the player's firmware update (nuon.zip, from nuon-dome.com), which you supply.",
+        "D-pad: effect (up / down ten at a time); both sticks: VLM-2's joystick, added together; Y random; A auto "
+        "change; X beat detection; B remaster on / off.",
+        "Thanks to MoparStephen's VLM2-Nuon research (github.com/MoparStephen/VLM2-Nuon)."},
+       "vlm2.exe", nullptr, {}, "--from-launcher", "VLM-2"},
       {"neon", "NEON", "2005 - XBOX 360", "JEFF MINTER - LLAMASOFT FOR MICROSOFT",
        "THE XBOX 360 DASHBOARD'S LIGHT SYNTH: 100 PRESETS",
        {"The music visualiser of the original Xbox 360 dashboard: play music on the console and Neon filled the "
@@ -316,51 +330,65 @@ bool NeonDataFound(const fs::path& exe) {
   return false;
 }
 
-// Dropped on the launcher: dash.xex or a zip holding it -> neon.exe --neon_install (it keeps only what Neon needs,
-// in game\ next to it, and leaves the rest behind). Runs on its own thread; the launcher reads the outcome.
-struct NeonInstall {
+// Dropped on the launcher: a program's own files, which it takes in itself - Neon: dash.xex or a zip holding it ->
+// neon.exe --neon_install (it keeps only what Neon needs, in game\ next to it, and leaves the rest behind); VLM-2:
+// the N501 firmware update (nuon.zip / NUON.CD) -> vlm2.exe --install (a copy in its game\). A zip may be either:
+// the tries run in turn until one takes it. On its own thread; the launcher reads the outcome.
+struct DropInstall {
+  struct Try {
+    std::string id;     // the program (Prog::id)
+    fs::path exe;
+    std::wstring arg;   // before the file's path: L"--neon_install=" / L"--install="
+  };
   std::atomic<int> state{0};   // 0 idle, 1 working, 2 done, 3 failed
   std::string error;           // (written before state becomes 3)
+  std::string took;            // the program that took it (written before state becomes 2)
   std::thread worker;
-  void Start(const fs::path& exe, const fs::path& source, const fs::path& log_dir) {
+  void Start(std::vector<Try> tries, const fs::path& source, const fs::path& log_dir) {
     if (worker.joinable()) worker.join();
     state = 1;
     error.clear();
-    worker = std::thread([this, exe, source, log_dir] {
+    took.clear();
+    worker = std::thread([this, tries, source, log_dir] {
       std::error_code ec;
       fs::create_directories(log_dir, ec);
-      const fs::path out = log_dir / "neon_install.txt";
-      SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
-      HANDLE h = CreateFileW(out.c_str(), GENERIC_WRITE, FILE_SHARE_READ, &sa, CREATE_ALWAYS, 0, nullptr);
-      STARTUPINFOW si{sizeof(si)};
-      si.dwFlags = STARTF_USESTDHANDLES;
-      si.hStdOutput = si.hStdError = h;
-      PROCESS_INFORMATION pi{};
-      std::wstring cmd = L"\"" + exe.wstring() + L"\" \"--neon_install=" + source.wstring() + L"\"";
-      DWORD code = DWORD(-1);
-      if (CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr,
-                         exe.parent_path().c_str(), &si, &pi)) {
-        WaitForSingleObject(pi.hProcess, INFINITE);
-        GetExitCodeProcess(pi.hProcess, &code);
-        CloseHandle(pi.hProcess);
-        CloseHandle(pi.hThread);
+      std::string last_error;
+      for (const Try& t : tries) {
+        const fs::path out = log_dir / (t.id + "_install.txt");
+        SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
+        HANDLE h = CreateFileW(out.c_str(), GENERIC_WRITE, FILE_SHARE_READ, &sa, CREATE_ALWAYS, 0, nullptr);
+        STARTUPINFOW si{sizeof(si)};
+        si.dwFlags = STARTF_USESTDHANDLES;
+        si.hStdOutput = si.hStdError = h;
+        PROCESS_INFORMATION pi{};
+        std::wstring cmd = L"\"" + t.exe.wstring() + L"\" \"" + t.arg + source.wstring() + L"\"";
+        DWORD code = DWORD(-1);
+        if (CreateProcessW(t.exe.c_str(), cmd.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr,
+                           t.exe.parent_path().c_str(), &si, &pi)) {
+          WaitForSingleObject(pi.hProcess, INFINITE);
+          GetExitCodeProcess(pi.hProcess, &code);
+          CloseHandle(pi.hProcess);
+          CloseHandle(pi.hThread);
+        }
+        if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+        std::ifstream f(out);
+        std::string line, last;
+        while (std::getline(f, line))
+          if (!line.empty()) last = line;
+        std::fprintf(stderr, "launcher: %s install from %s: exit %lu (%s)\n", t.id.c_str(), source.string().c_str(),
+                     code, last.c_str());
+        if (code == 0) {
+          took = t.id;
+          state = 2;
+          return;
+        }
+        last_error = (t.id == "neon" ? "Neon: " : "VLM-2: ") + (last.empty() ? std::string("it couldn't use that file") : last);
       }
-      if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
-      std::ifstream f(out);
-      std::string line, last;
-      while (std::getline(f, line))
-        if (!line.empty()) last = line;
-      std::fprintf(stderr, "launcher: neon install from %s: exit %lu (%s)\n", source.string().c_str(), code,
-                   last.c_str());
-      if (code == 0) {
-        state = 2;
-      } else {
-        error = last.empty() ? "Neon couldn't use that file" : last;
-        state = 3;
-      }
+      error = tries.size() > 1 ? "that file is neither Neon's dashboard nor the N501 firmware" : last_error;
+      state = 3;
     });
   }
-  ~NeonInstall() {
+  ~DropInstall() {
     if (worker.joinable()) worker.join();
   }
 };
@@ -390,6 +418,16 @@ Game Make(const Prog& p, const fs::path& base) {
         g.help.push_back("the disk: Colourspace A.atr in its game\\");
     } else if (id == "vlm") {
       if (!FindUp(here, {"VirtualLightMachine.jag"})) g.help.push_back("VirtualLightMachine.jag in its game\\");
+    } else if (id == "vlm2") {
+      // the player's firmware update, never ours to ship (vlm2_main.cpp FindFirmware; a drop installs it as
+      // game\nuon.zip / NUON.CD / nuon.bin)
+      if (!FindUp(here, {"nuon.zip", "NUON.CD", "nuon.bin", "VLM2\\nuon.zip", "VLM2\\NUON.CD"})) {
+        g.status = "firmware needed";
+        g.help = {"VLM-2 lives in the Samsung DVD-N501's firmware update.",
+                  "Download nuon.zip from www.nuon-dome.com/n501firmware.html",
+                  "and drop it on this window - no need to unzip it."};
+        return g;
+      }
     }
     if (!g.help.empty()) {
       g.status = "files needed";
@@ -441,7 +479,7 @@ std::vector<Game> MakeGames(const fs::path& base) {
 
 // Seconds from a synth's start to a real light show in its showcase mode (measured 2026-11-22, with margin).
 double Warmup(const std::string& id) {
-  return id == "vlm" ? 3 : id == "neon" ? 4 : id == "csp" ? 7 : id == "psy" ? 8 : 10;
+  return id == "vlm" || id == "vlm2" ? 3 : id == "neon" ? 4 : id == "csp" ? 7 : id == "psy" ? 8 : 10;
 }
 
 // True if the program's file has this text in it (an option it knows: older builds don't).
@@ -811,29 +849,40 @@ int main(int argc, char** argv) {
     else if (!SDL_OpenURL(url.c_str())) { more_msg = "could not open " + url; return; }
     more_msg = m.app ? "opening the Steam page..." : "opening the project page...";
   };
-  // Neon's dashboard file dropped on the window (dash.xex or the Internet Archive's zip): see NeonInstall.
+  // A program's own file dropped on the window - Neon's dashboard (dash.xex or the Internet Archive's zip), VLM-2's
+  // firmware update (nuon.zip / NUON.CD): see DropInstall.
   std::string message;
-  NeonInstall neon_install;
+  DropInstall drop_install;
+  auto select_id = [&](const std::string& id) {
+    for (int k = 0; k < int(games.size()); ++k)
+      if (games[k].prog->id == id) sel = k;
+  };
   auto take_drop = [&](const fs::path& file) {
-    if (neon_install.state == 1) return;
+    if (drop_install.state == 1) return;
     std::string ext = file.extension().string();
     std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return char(std::tolower(c)); });
-    if (ext != ".zip" && ext != ".xex") {
-      menu::Toast("Drop dash.xex or the dashboard zip here for Neon", SDL_GetTicksNS());
+    auto exe_of = [&](const char* id) {
+      for (const Prog& p : Progs())
+        if (std::string(p.id) == id) return Make(p, base).exe;
+      return fs::path();
+    };
+    std::vector<DropInstall::Try> tries;
+    const fs::path vlm2 = exe_of("vlm2"), neon = exe_of("neon");
+    if ((ext == ".zip" || ext == ".cd" || ext == ".bin") && !vlm2.empty()) tries.push_back({"vlm2", vlm2, L"--install="});
+    if ((ext == ".zip" || ext == ".xex") && !neon.empty()) tries.push_back({"neon", neon, L"--neon_install="});
+    if (tries.empty()) {
+      menu::Toast(ext == ".zip" || ext == ".xex" || ext == ".cd"
+                      ? "The program for that file isn't here"
+                      : "Drop Neon's dash.xex / dashboard zip, or VLM-2's nuon.zip, here",
+                  SDL_GetTicksNS());
       return;
     }
-    const Prog* neon_prog = nullptr;
-    for (const Prog& p : Progs())
-      if (std::string(p.id) == "neon") neon_prog = &p;
-    const Game neon = Make(*neon_prog, base);
-    if (neon.exe.empty()) {
-      message = "NEON: neon.exe not found";
-      return;
-    }
-    for (int k = 0; k < int(games.size()); ++k)
-      if (std::string(games[k].prog->id) == "neon") sel = k;
-    message = "NEON: TAKING NEON OUT OF " + (ext == ".zip" ? std::string("THE ZIP") : std::string("DASH.XEX")) + "...";
-    neon_install.Start(neon.exe, file, udir);
+    if (tries.size() == 1) select_id(tries[0].id);
+    message = tries.size() > 1 ? "LOOKING INSIDE THE ZIP..."
+              : tries[0].id == "neon" ? "NEON: TAKING NEON OUT OF " + std::string(ext == ".zip" ? "THE ZIP..." : "DASH.XEX...")
+                                      : std::string("VLM-2: CHECKING THE FIRMWARE...");
+    std::error_code aec;
+    drop_install.Start(std::move(tries), fs::absolute(file, aec), udir);   // (the installer runs in its own folder)
   };
   if (!drop_arg.empty()) take_drop(fs::path(drop_arg));
   auto has_manual = [&](int i) { return i >= 0 && i < int(games.size()) && g_manuals.count(games[i].prog->id); };
@@ -1441,16 +1490,21 @@ int main(int argc, char** argv) {
         }
       }
     }
-    if (const int st = neon_install.state; st >= 2) {   // a dropped dashboard file: the outcome
-      neon_install.state = 0;
+    if (const int st = drop_install.state; st >= 2) {   // a dropped file: the outcome
+      drop_install.state = 0;
       reload_games();
-      for (int k = 0; k < int(games.size()); ++k)
-        if (std::string(games[k].prog->id) == "neon") sel = k;
       if (st == 2) {
-        message = "NEON IS READY";
-        menu::Toast("Neon kept only what it needs - the rest of the file is not used", now_ns);
+        select_id(drop_install.took);
+        if (drop_install.took == "neon") {
+          message = "NEON IS READY";
+          menu::Toast("Neon kept only what it needs - the rest of the file is not used", now_ns);
+        } else {
+          message = "VLM-2 IS READY";
+          menu::Toast("VLM-2 reads its effects from the firmware as it is - it was copied into VLM-2\\game", now_ns);
+        }
       } else {
-        message = "NEON: " + neon_install.error;
+        message = drop_install.error;
+        for (char& c : message) c = char(std::toupper(static_cast<unsigned char>(c)));
       }
     }
     lsview::SetMusic(music::Analyse(dt));

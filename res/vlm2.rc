@@ -1,7 +1,7 @@
-// Windows resources: the icon (for now the VLM's, tools/make_icons.py) and version information.
+// Windows resources: the icon (tools/make_icons.py) and version information.
 #include <winver.h>
 
-1 ICON "icons/vlm.ico"
+1 ICON "icons/vlm2.ico"
 
 VS_VERSION_INFO VERSIONINFO
 FILEVERSION 0,1,0,0
