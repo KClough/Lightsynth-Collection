@@ -22,7 +22,7 @@ Not in the collection (yet):
 
 ## Releases
 - v1.0 (2026-11-28): the five programs, the launcher, the Lightshow.
-- v1.1 (in preparation): VLM-2 joins - native and remastered, its menu, launcher panel (firmware dropped on the
+- v1.1 (2026-12-01): VLM-2 joins - native and remastered, its menu, launcher panel (firmware dropped on the
   window), the Lightshow (its stick on the viewer's right stick), icon, Steam art; programs' version info 1.1.
 - v1.2 (next): Spout output (requested by a user, to mix the collection in Resolume): one Spout sender in the
   launcher - the Lightshow's mix, and the captured window of a program started from it (the Lightshow's
