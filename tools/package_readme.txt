@@ -7,6 +7,13 @@ The programs aren't code-signed, so the first time one starts Windows may say "W
 publisher): choose More info, then Run anyway. Or unblock the zip before unpacking it (right-click it, Properties,
 tick Unblock, OK) and no program will ask. The source is at https://github.com/jedeyesniv-art/Lightsynth-Collection.
 
+Microsoft Defender may flag the zip or a program with a name ending in "!ml" (for example
+Trojan:Script/Wacatac.H!ml). "!ml" means a machine-learning guess in the cloud, not a match with known malware. It
+often falls on new, unsigned programs such as emulators. It's a false positive: everything here is built from the
+source above, and the zip contains no scripts. To allow it: Windows Security > Virus & threat protection >
+Protection history, pick the item, Actions > Restore (or Allow). A false-positive report to Microsoft
+(https://www.microsoft.com/wdsi/filesubmission) helps clear it for everyone.
+
   Left / Right (d-pad, stick, LB / RB)   choose
   A / Enter                              start
   X / H                                  the program's history card (Up / Down scroll)

@@ -98,6 +98,16 @@ protected your PC" (unknown publisher). Choose **More info**, then **Run anyway*
 before unpacking it: right-click it, Properties, tick **Unblock**, OK. The source of every program is in this
 repository if you'd rather build it yourself.
 
+**Microsoft Defender / antivirus warnings**: Defender sometimes flags the zip or one of the programs with a name
+ending in **!ml**, such as `Trojan:Script/Wacatac.H!ml`. The `!ml` means the verdict came from a machine-learning
+guess in the cloud, not from a match with any known malware. These guesses often fall on new, unsigned programs
+that few people have downloaded yet, especially emulators and recompiled code, which look unusual to a heuristic.
+It's a false positive: every program is built from the source in this repository, and the release zip contains no
+scripts. If you'd rather check for yourself, upload the zip to https://www.virustotal.com, or build it from source.
+To get past the warning, restore the file from Windows Security > Virus & threat protection > Protection history
+(Actions > Restore or Allow), or add the collection's folder as an exclusion. Each false-positive report sent to
+Microsoft (https://www.microsoft.com/wdsi/filesubmission) helps clear it for everyone.
+
 ## Sources and thanks
 
 - The light synths are Jeff Minter's / Llamasoft's, included with permission.
