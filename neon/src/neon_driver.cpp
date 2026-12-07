@@ -36,7 +36,11 @@
 #include <thread>
 #include <tuple>
 
+#ifdef _WIN32
 #include <windows.h>  // TerminateProcess
+#else
+#include <cstdlib>    // _Exit
+#endif
 
 #define STB_IMAGE_STATIC
 #define STB_IMAGE_IMPLEMENTATION
@@ -457,7 +461,11 @@ void StartWatchdog() {
         g_survey_preset = -1;
         WriteSurvey();
         rex::FlushLogging();
+#ifdef _WIN32
         TerminateProcess(GetCurrentProcess(), 0);
+#else
+        std::_Exit(0);
+#endif
       }
     }
   }).detach();
