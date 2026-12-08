@@ -743,6 +743,7 @@ void NeonMain(PPCContext& ctx, uint8_t* base) {
       PartTimer timer{kPresent};
       g_step = 4;
       Call(sub_920B4930, ctx, base, device);
+      neon_app::ShowFrame();
       g_step = 5;
     }
     if (static std::map<uint32_t, std::string> shots = ParseShots(REXCVAR_GET(neon_shot)); !shots.empty()) {
