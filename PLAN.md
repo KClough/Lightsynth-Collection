@@ -24,7 +24,7 @@ Not in the collection (yet):
 - v1.0 (2026-11-28): the five programs, the launcher, the Lightshow.
 - v1.1 (2026-12-01): VLM-2 joins - native and remastered, its menu, launcher panel (firmware dropped on the
   window), the Lightshow (its stick on the viewer's right stick), icon, Steam art; programs' version info 1.1.
-- v2.0 (in preparation, 2026-12-11): Neon fully native (own renderer, no SDK DLLs), the VLM native and widescreen
+- v2.0 (released 2026-12-11): Neon fully native (own renderer, no SDK DLLs), the VLM native and widescreen
   (vlm.exe MIT-0), Neon Rev (the mod unlocking Gridrunner Revolution's Neon), Colourspace ST, the music
   generation rebuilt (the conductor, Trip-A-Tron's composer and Jeff's guests); eight synths; version info 2.0.
 - Later: Spout output (requested by a user, to mix the collection in Resolume): one Spout sender in the
