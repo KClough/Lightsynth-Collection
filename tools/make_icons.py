@@ -3,7 +3,7 @@ r"""The collection's program icons, drawn in code (our own art: no cover or scre
 One per program, in its accent colour (src/ls_view.cpp kStyles, the menus' accents), each a small light synth in
 the spirit of its launcher background: Psychedelia blocky four-way mirrored trails (C64 green), Colourspace
 mirrored lightform rings (orange), Trip-A-Tron a spinning polygon star (gold), the VLM a spectrum ring (pink),
-VLM-2 a flowing Lissajous figure of soft dots (teal into violet), Neon an inward tunnel (blue), the launcher the five colours as one spiral. Drawn at 1024 px on a dark rounded
+VLM-2 a flowing Lissajous figure of soft dots (teal into violet), Neon an inward tunnel (blue), Neon Rev a bent lime grid with a magenta ribbon, the launcher the five colours as one spiral. Drawn at 1024 px on a dark rounded
 square, scaled down with a little extra glow for the small sizes; saved with 16-256 px images.
 
   python -I tools/make_icons.py      (needs Pillow)
@@ -19,6 +19,7 @@ SIZES = [16, 24, 32, 48, 64, 128, 256]
 COL = {
     'psy': (102, 255, 128), 'csp': (255, 140, 51), 'trip': (255, 210, 60),
     'vlm': (255, 120, 220), 'vlm2': (60, 220, 200), 'neon': (80, 200, 255), 'show': (217, 178, 255),
+    'nrev': (190, 255, 70),
 }
 
 def mix(c, k):   # towards white (k > 0) or black (k < 0)
@@ -159,6 +160,34 @@ def neon():
     d.ellipse((cx - 46, cy - 40, cx + 46, cy + 40), fill=mix(c, 0.7))
     return im
 
+def nrev():
+    c = COL['nrev']; magenta = (255, 70, 200); im = layer(); d = ImageDraw.Draw(im)
+    cx = cy = S // 2
+    # Neon Rev: a Gridrunner grid seen in Neon's feedback - the lime grid and its echo a little smaller and dimmer
+    # behind it, bent like its launcher background, a magenta ribbon sweeping through, a bright heart
+    def grid(scale, k, width):
+        span = 330 * scale
+        for i in range(5):
+            u = (i / 4 - 0.5) * 2
+            pts_h, pts_v = [], []
+            for j in range(41):
+                v = (j / 40 - 0.5) * 2
+                wob = 26 * scale * math.sin(v * 3.2 + i)
+                pts_h.append((cx + v * span, cy + u * span + wob))
+                pts_v.append((cx + u * span + wob, cy + v * span))
+            col = tuple(int(x * k) for x in c)
+            d.line(pts_h, fill=col, width=width)
+            d.line(pts_v, fill=col, width=width)
+    grid(0.7, 0.3, 14)
+    grid(1.0, 0.85, 26)
+    pts = [(cx + 400 * math.sin(1.3 * t), cy + 300 * math.sin(2.1 * t + 0.4))
+           for t in (j / 120 * 2.4 - 1.2 for j in range(121))]
+    for j in range(120):
+        k = 0.35 + 0.65 * j / 120
+        d.line((pts[j], pts[j + 1]), fill=tuple(int(x * k) for x in magenta), width=40)
+    d.ellipse((cx - 44, cy - 44, cx + 44, cy + 44), fill=mix(c, 0.75))
+    return im
+
 def show():
     im = layer(); d = ImageDraw.Draw(im)
     cx = cy = S // 2
@@ -178,9 +207,9 @@ def show():
 
 if __name__ == '__main__':
     for name, fn in [('lightsynth', show), ('psychedelia', psy), ('colourspace', csp), ('tripatron', trip),
-                     ('vlm', vlm), ('vlm2', vlm2), ('neon', neon)]:
+                     ('vlm', vlm), ('vlm2', vlm2), ('neon', neon), ('neonrev', nrev)]:
         finish(fn(), name)
-    names = ['lightsynth', 'psychedelia', 'colourspace', 'tripatron', 'vlm', 'vlm2', 'neon']
+    names = ['lightsynth', 'psychedelia', 'colourspace', 'tripatron', 'vlm', 'vlm2', 'neon', 'neonrev']
     sheet = Image.new('RGBA', (len(names) * 272 - 16, 256 + 16 + 64), (40, 40, 48, 255))
     for i, name in enumerate(names):
         big = Image.open(os.path.join(OUT, name + '.png'))

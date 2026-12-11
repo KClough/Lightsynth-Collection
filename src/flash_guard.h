@@ -5,7 +5,7 @@
 // The guard watches the picture as shown - whole and per quarter (each larger than WCAG's small-area allowance) - and
 // counts its transitions over the last second. A frame that would make the 6th transition (past 2.5 flashes; the
 // limit is 3 - a margin, as where a measured second starts changes the count) in an area
-// is not shown as it is: the picture moves toward it only as far as keeps that area within 0.1 of its last extreme
+// is not shown as it is: the picture moves toward it only as far as keeps that area within 0.08 of its last extreme
 // (a blend from the last picture shown). So a one-frame blink is held over, a strobe turns into a slow fade; pictures
 // that stay under the limit pass untouched.
 //
@@ -34,7 +34,7 @@ class FlashGuard {
     std::deque<double> trans;   // times of transitions in the last second
   };
   void Luma(const uint32_t* px, unsigned w, unsigned h, double out[kAreas]) const;
-  bool WouldTurn(const Area& a, double v) const;   // v makes a transition from a's state
+  bool WouldTurn(const Area& a, double v, double step) const;   // v makes a transition (of `step`) from a's state
   void Update(Area& a, double v, double t);
   Area areas_[kAreas];
   std::vector<uint32_t> shown_, blend_;

@@ -55,13 +55,16 @@ void Install(bool from_launcher) {
   p.Number("Music level into VLM", "music_gain", 0.25, 4.0, 0.25, "%.2f", 1.0);
   p.Button("Restart the light machine", kReset, true);
   p.Header("CONTROLS");
-  p.Info("D-pad / stick left / right", "Effect");
-  p.Info("D-pad / stick up / down", "Bank");
+  p.Info("D-pad left / right", "Effect");
+  p.Info("D-pad up / down", "Bank");
+  p.Info("Left stick", "Steer the effect");
+  p.Info("Right stick", "CRT++ trails");
   p.Info("Number row - =", "Jaguar keypad (- is *, = is #)");
   p.Info("Back / Esc", "This menu");
   p.Binds();
   p.Header("PICTURE");
   p.Button("Fullscreen", menu::kToggleFullscreen);
+  p.Choice("Widescreen", "widescreen", {"1", "0"}, {"As wide as the screen", "4:3 as the Jaguar"});
   p.Choice("Picture scaling", "picture_filter", {"smooth", "sharp"}, {"Smooth (bilinear)", "Sharp pixels"});
   crt_menu::Add(p, 2, 2);
   p.Header("");
@@ -86,6 +89,13 @@ Commands Read(SDL_Gamepad* pad, const bool* keys, uint64_t now) {
   set(host::A, fn(kJagA) || key(SDL_SCANCODE_Z));
   set(host::B, fn(kJagB) || key(SDL_SCANCODE_X));
   set(host::Y, fn(kJagC) || key(SDL_SCANCODE_C));
+  // The left stick = the Jaguar's d-pad: VLM's interactor (VLM mode).
+  constexpr int kStick = 11500;   // ~35%
+  set(host::LEFT, lx < -kStick);
+  set(host::RIGHT, lx > kStick);
+  set(host::UP, ly < -kStick);
+  set(host::DOWN, ly > kStick);
+  c.interact = c.jaguar.buttons != 0;
   if (keys) {
     static const SDL_Scancode digits[10] = {SDL_SCANCODE_0, SDL_SCANCODE_1, SDL_SCANCODE_2, SDL_SCANCODE_3,
                                             SDL_SCANCODE_4, SDL_SCANCODE_5, SDL_SCANCODE_6, SDL_SCANCODE_7,
@@ -98,13 +108,13 @@ Commands Read(SDL_Gamepad* pad, const bool* keys, uint64_t now) {
 
   static Repeat next_fx, prev_fx, next_bank, prev_bank;
   static bool was_random = false, was_auto = false;
-  if (next_fx.Fire(fn(kNextFx) || button(SDL_GAMEPAD_BUTTON_DPAD_RIGHT) || lx > 20000 || key(SDL_SCANCODE_RIGHT), now))
+  if (next_fx.Fire(fn(kNextFx) || button(SDL_GAMEPAD_BUTTON_DPAD_RIGHT) || key(SDL_SCANCODE_RIGHT), now))
     c.effect_step = 1;
-  if (prev_fx.Fire(fn(kPrevFx) || button(SDL_GAMEPAD_BUTTON_DPAD_LEFT) || lx < -20000 || key(SDL_SCANCODE_LEFT), now))
+  if (prev_fx.Fire(fn(kPrevFx) || button(SDL_GAMEPAD_BUTTON_DPAD_LEFT) || key(SDL_SCANCODE_LEFT), now))
     c.effect_step = -1;
-  if (next_bank.Fire(fn(kNextBank) || button(SDL_GAMEPAD_BUTTON_DPAD_DOWN) || ly > 20000 || key(SDL_SCANCODE_DOWN), now))
+  if (next_bank.Fire(fn(kNextBank) || button(SDL_GAMEPAD_BUTTON_DPAD_DOWN) || key(SDL_SCANCODE_DOWN), now))
     c.bank_step = 1;
-  if (prev_bank.Fire(fn(kPrevBank) || button(SDL_GAMEPAD_BUTTON_DPAD_UP) || ly < -20000 || key(SDL_SCANCODE_UP), now))
+  if (prev_bank.Fire(fn(kPrevBank) || button(SDL_GAMEPAD_BUTTON_DPAD_UP) || key(SDL_SCANCODE_UP), now))
     c.bank_step = -1;
   const bool random = fn(kRandom) || key(SDL_SCANCODE_R), autof = fn(kAuto) || key(SDL_SCANCODE_SPACE);
   c.random = random && !was_random;

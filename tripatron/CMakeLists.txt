@@ -64,6 +64,8 @@ add_executable(tripatron WIN32
   src/tripatron.cpp
   src/music.cpp
   src/motion.cpp
+  src/flash_guard.cpp
+  src/cspace.cpp
   src/kml.cpp
   src/show_pad.cpp
   src/miniaudio_impl.cpp

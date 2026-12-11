@@ -1,8 +1,8 @@
 # Sends key presses to neon.exe's window for tests: brings it to the front, then presses each key for -HoldMs.
 # Refuses (sends nothing) unless the foreground window belongs to neon.exe, so keys can't land in another app.
 # -Chord presses all the keys together (down in order, held, released together).
-# Usage: send_keys.ps1 -Keys Tab,Right,Right,Up [-HoldMs 100] [-GapMs 250] [-Chord]
-param([string[]]$Keys, [int]$HoldMs = 100, [int]$GapMs = 250, [switch]$Chord)
+# Usage: send_keys.ps1 -Keys Tab,Right,Right,Up [-HoldMs 100] [-GapMs 250] [-Chord] [-Process neon_native]
+param([string[]]$Keys, [int]$HoldMs = 100, [int]$GapMs = 250, [switch]$Chord, [string]$Process = "neon")
 
 Add-Type @"
 using System;
@@ -16,8 +16,8 @@ public static class KeyInput {
 }
 "@
 $codes = @{ Tab = 0x09; Return = 0x0D; Escape = 0x1B; Space = 0x20; Left = 0x25; Up = 0x26; Right = 0x27; Down = 0x28;
-           F11 = 0x7A }
-$p = Get-Process -Name neon -ErrorAction Stop | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1
+           F11 = 0x7A; F1 = 0x70 }
+$p = Get-Process -Name $Process -ErrorAction Stop | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1
 [KeyInput]::SetForegroundWindow($p.MainWindowHandle) | Out-Null
 Start-Sleep -Milliseconds 300
 function Send([string]$key, [bool]$down) {

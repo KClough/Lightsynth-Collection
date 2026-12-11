@@ -2,83 +2,45 @@ Neon - third-party notices
 ==========================
 
 The Lightsynth Collection's Neon. This project's own code (neon\src in the collection's repository) is under the
-collection's MIT No Attribution licence. The third-party software below keeps its own
-licence, including this project's patches to the ReXGlue SDK (under the SDK's BSD 3-Clause licence, like the SDK
-itself).
+collection's MIT No Attribution licence. The third-party software below keeps its own licence, including this
+project's patches to the ReXGlue SDK (under the SDK's BSD 3-Clause licence, like the SDK itself).
+
+neon.exe is the only program here: everything below is linked into it. The other DLLs in this folder are
+Microsoft's Visual C++ runtime.
 
 Third-party software in this build
 ==================================
 
 The licence texts are in this folder. Versions are the exact source revisions this build was made from.
 
-ReXGlue SDK - rexruntime.dll, rexgpu-xenos.dll and the runtime code linked into neon.exe
-  BSD 3-Clause; includes code derived from the Xenia project (https://xenia.jp). See ReXGlue-LICENSE.txt.
+ReXGlue SDK - its recompiler turned the dashboard's code that Neon uses into C++, and its PowerPC register and
+  instruction headers are compiled into neon.exe with it (BSD 3-Clause; includes code derived from the Xenia
+  project, https://xenia.jp). See ReXGlue-LICENSE.txt.
   https://github.com/rexglue/rexglue-sdk - commit bd833a2a (nightly 0.10.0.24) plus the Galaga Legions DX
   port's patches 0001-0010 and this project's patch 0011 (patches/rexglue-sdk).
 
-miniaudio 0.11.21 - music file playback and capture of the PC's own sound; linked into neon.exe
+SIMDe - MIT. Used by the ReXGlue headers above. See simde-LICENSE.txt.
+  https://github.com/simd-everywhere/simde - revision 71fd833d.
+
+{fmt} - MIT. Text formatting (the log). See fmt-LICENSE.txt. https://github.com/fmtlib/fmt - revision 407c905e.
+
+SDL 3.4.16 - window, input and drawing (SDL's GPU API on Direct3D 12). zlib licence. See SDL3-LICENSE.txt.
+  https://www.libsdl.org
+
+miniaudio 0.11.21 - music file playback and capture of the PC's own sound
   Public domain (Unlicense) or MIT No Attribution, at your choice. See miniaudio-LICENSE.txt.
   https://github.com/mackron/miniaudio - tag 0.11.21. Includes stb_vorbis 1.22 (Ogg Vorbis decoding), public
   domain or MIT, from the same tag (extras/stb_vorbis.c).
 
-stb_image 2.29 - decodes yak1.jpg; linked into neon.exe
+stb_image 2.29 - decodes yak1.jpg
   Public domain or MIT, at your choice (the licence is at the end of stb_image.h; see stb-LICENSE.txt).
   https://github.com/nothings/stb
 
-FFmpeg - libavcodec / libavutil, WMA Pro decoder only (Xbox XMA audio); linked into rexruntime.dll
-  GNU Lesser General Public License, version 2.1 or later. See LGPL-2.1.txt and FFmpeg-LICENSE.md.
-  No GPL or non-free parts are included. https://ffmpeg.org - source revision
-  0604b464c7cb4ebc94940cf1f324a3b26b87717c.
-
-libmspack - LZX decompressor only (lzxd.c, XEX decompression); linked into rexruntime.dll
-  GNU Lesser General Public License, version 2.1. See LGPL-2.1.txt and libmspack-COPYING.LIB.txt.
-  https://www.cabextract.org.uk/libmspack/ - source revision 305907723a4e7ab2018e58040059ffb5e77db837.
-
-SDL3 - window, input and audio output; linked into rexruntime.dll
-  zlib licence. See SDL3-LICENSE.txt. https://www.libsdl.org - revision 147a8ee3.
-
-glslang - shader compiler used by the Vulkan renderer; linked into rexgpu-xenos.dll
-  BSD 3-Clause, BSD 2-Clause, MIT, Apache 2.0 and others, per file. See glslang-LICENSE.txt.
-  https://github.com/KhronosGroup/glslang - revision f4f1d8a3.
-
-Vulkan-Headers - Apache 2.0 or MIT (used here under MIT). See Vulkan-Headers-LICENSE.md and
-  Vulkan-Headers-MIT.txt. https://github.com/KhronosGroup/Vulkan-Headers - revision e3b1eec0.
-
-SPIRV-Headers - MIT-style Khronos licence. See SPIRV-Headers-LICENSE.txt.
-  https://github.com/KhronosGroup/SPIRV-Headers - revision 29981f65.
-
-Vulkan Memory Allocator - MIT. See VulkanMemoryAllocator-LICENSE.txt.
-  https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator - revision 1d8f600f.
-
-Dear ImGui - MIT. See imgui-LICENSE.txt. https://github.com/ocornut/imgui - revision 6d910d54.
-
-{fmt} - MIT. See fmt-LICENSE.txt. https://github.com/fmtlib/fmt - revision 407c905e.
-
-spdlog - MIT. See spdlog-LICENSE.txt. https://github.com/gabime/spdlog - revision 79524ddd.
-
-toml++ - MIT. See tomlplusplus-LICENSE.txt. https://github.com/marzer/tomlplusplus - revision 30172438.
-
-SIMDe - MIT. See simde-LICENSE.txt. https://github.com/simd-everywhere/simde - revision 71fd833d.
-
-xxHash - BSD 2-Clause. See xxHash-LICENSE.txt. https://github.com/Cyan4973/xxHash - revision e626a72b.
-
-UTF8-CPP - Boost Software License 1.0. See utfcpp-LICENSE.txt. https://github.com/nemtrif/utfcpp
-
-o1heap - MIT. See o1heap-LICENSE.txt. https://github.com/pavel-kirienko/o1heap - version 3.0.0.
-
-disruptorplus - MIT. See disruptorplus-LICENSE.txt. https://github.com/lewissbaker/disruptorplus
-
-aes_128 - MIT. See aes_128-LICENSE.txt.
-
-DXBC checksum (Direct3D 12 renderer) - Copyright 2008-2016 Advanced Micro Devices, Inc.
-  Contains code derived from the RSA Data Security, Inc. MD5 Message Digest Algorithm.
-
-Microsoft Visual C++ runtime (msvcp140.dll, msvcp140_atomic_wait.dll, vcruntime140.dll, vcruntime140_1.dll)
+Microsoft Visual C++ runtime (msvcp140.dll, vcruntime140.dll)
   Redistributable files from Microsoft Visual Studio, deployed next to the application as Microsoft permits.
 
 Source
 ======
 
 This project's code and its ReXGlue SDK patches (patches\rexglue-sdk) are in the Lightsynth Collection's repository,
-https://github.com/jedeyesniv-art/Lightsynth-Collection (neon\). The LGPL libraries in rexruntime.dll (FFmpeg, libmspack) are unmodified, at the source revisions above;
-rexruntime.dll can be rebuilt from the ReXGlue SDK's source (commit above) with those patches, and replaced.
+https://github.com/jedeyesniv-art/Lightsynth-Collection (neon\).

@@ -16,6 +16,7 @@ namespace vlm_cart {
 struct Info {
   uint32_t core_size = 0;      // bytes of the VLM core
   uint32_t audio_entry = 0;    // $19203E
+  std::vector<uint8_t> core;   // the core as linked at $192000 (unpatched: for the native VLM)
 };
 
 // jag: the VirtualLightMachine.jag bytes. Returns the new cartridge (empty + *err on failure).

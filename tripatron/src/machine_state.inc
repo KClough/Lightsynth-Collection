@@ -124,7 +124,8 @@ void F(Io& io, T& v) {
 // Every member that makes up the machine's state, in one place. Left out on purpose: hooks_ / hooks_pending_ (the
 // live ones are kept), files_ / save_dir_ (the live ones), ram_ (written separately: without the hooks' patches),
 // audio_ / audio_side_ (cleared), sample_rate_ (a setting), io_logged_ / gem_seen_ (logging), ram_size_ (checked
-// against the file's header), the public flags (sandbox, trace_tos). Tools/state_fields.py checks that
+// against the file's header), reserved_ (set before Start, the same each run), the public flags (sandbox,
+// trace_tos). Tools/state_fields.py checks that
 // every member of machine.h is either here or in that list.
 template <class Io>
 void Machine::StateFields(Io& io) {

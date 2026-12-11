@@ -18,7 +18,9 @@
 #include <rex/logging/api.h>
 #include <rex/ppc/context.h>
 #include <rex/runtime.h>
+#include <rex/system/interfaces/graphics.h>
 #include <rex/system/xmemory.h>
+#include <rex/ui/presenter.h>
 
 #include <algorithm>
 #include <atomic>
@@ -27,9 +29,12 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <map>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <thread>
+#include <tuple>
 
 #include <windows.h>  // TerminateProcess
 
@@ -39,6 +44,8 @@
 #include "stb_image.h"
 
 REXCVAR_DEFINE_INT32(neon_exit_after, 0, "Neon", "Quit after this many seconds (0 = run until closed); for tests");
+REXCVAR_DEFINE_BOOL(neon_fixed_step, false, "Neon", "Tests: time = frame / 60 (preset timing, the fake audio) - the same frames in both builds");
+REXCVAR_DEFINE_STRING(neon_shot, "", "Neon", "Tests: F:<file.bmp>[,F:<file.bmp>...] - the guest output after Neon's frame F, saved; quits after the last");
 REXCVAR_DECLARE(std::string, neon_show_pad);   // (main.cpp: the Lightshow's stick block)
 REXCVAR_DEFINE_INT32(neon_test, 0, "Neon", "Bring-up test: 1 = clear to magenta and Present, no Neon; 2 = magenta clear, then Neon, then Present");
 REXCVAR_DEFINE_INT32(neon_dump_frame, -1, "Neon", "Log every GPU draw of this frame (bring-up)");
@@ -52,7 +59,9 @@ REXCVAR_DEFINE_INT32(neon_command_segment_kb, 512, "Neon", "D3D command buffer s
 REXCVAR_DEFINE_BOOL(neon_fill_screen, true, "Neon", "Scale Neon's final image to fill the screen (the console kept a TV-safe border of a few percent)");
 REXCVAR_DEFINE_INT32(neon_preset, -1, "Neon", "Preset to start on (-1 = Neon's own choice)");
 REXCVAR_DEFINE_INT32(neon_preset_seconds, 0, "Neon", "Go to the next preset every this many seconds (0 = never)");
+REXCVAR_DEFINE_BOOL(neon_dump_state, false, "Neon", "Tests: 2 s after each preset change, write every chain's layers (type, a, 16 ints, 16 floats) to logs/state_<preset>.txt");
 REXCVAR_DEFINE_INT32(neon_menu_at, 0, "Neon", "Tests: open the settings menu after this many seconds (0 = never)");
+REXCVAR_DEFINE_STRING(neon_survey, "", "Neon", "Native-Neon survey: per preset, the GPU draws (shaders, blends, surfaces, resolves) tallied into this file at --neon_exit_after");
 
 // Dashboard functions
 REX_EXTERN(sub_920AC2A0);  // malloc(size)
@@ -154,6 +163,47 @@ bool FindXuizFile(uint32_t archive, uint32_t archive_end, const char16_t* wanted
 }
 
 
+// --neon_shot: "F:file,F:file" and the presenter's guest output as a 24-bit BMP.
+std::map<uint32_t, std::string> ParseShots(const std::string& s) {
+  std::map<uint32_t, std::string> shots;
+  for (size_t at = 0; at < s.size();) {
+    const size_t end = std::min(s.find(',', at), s.size());
+    const std::string item = s.substr(at, end - at);
+    if (const size_t c = item.find(':'); c != std::string::npos)
+      shots[uint32_t(std::atoi(item.c_str()))] = item.substr(c + 1);
+    at = end + 1;
+  }
+  return shots;
+}
+
+void SaveGuestOutput(const std::string& file) {
+  auto* graphics = rex::Runtime::instance()->graphics_system();
+  rex::ui::Presenter* presenter = graphics ? graphics->presenter() : nullptr;
+  rex::ui::RawImage image;
+  if (!presenter || !presenter->CaptureGuestOutput(image) || image.width == 0) {
+    REXLOG_ERROR("neon: no guest output to save for {}", file);
+    return;
+  }
+  const uint32_t w = image.width, h = image.height, row = (w * 3 + 3) & ~3u;
+  std::vector<uint8_t> out(54 + size_t(row) * h);
+  auto put32 = [&](size_t at, uint32_t v) { std::memcpy(&out[at], &v, 4); };
+  out[0] = 'B', out[1] = 'M';
+  put32(2, uint32_t(out.size())), put32(10, 54), put32(14, 40), put32(18, w), put32(22, h);
+  out[26] = 1, out[28] = 24;
+  put32(34, row * h);
+  for (uint32_t y = 0; y < h; ++y) {
+    const uint8_t* src = image.data.data() + size_t(y) * image.stride;
+    uint8_t* dst = &out[54 + size_t(h - 1 - y) * row];
+    for (uint32_t x = 0; x < w; ++x)
+      dst[x * 3] = src[x * 4 + 2], dst[x * 3 + 1] = src[x * 4 + 1], dst[x * 3 + 2] = src[x * 4];
+  }
+  if (FILE* f = std::fopen(file.c_str(), "wb")) {
+    std::fwrite(out.data(), 1, out.size(), f);
+    std::fclose(f);
+    REXLOG_INFO("neon: saved {} ({}x{})", file, w, h);
+  }
+}
+
 // Bring-up watchdog, on a host thread so it works even if the guest is stuck: frame rate and GPU draws every
 // 2 s (or which call of the frame loop the guest is stuck in), and the --neon_exit_after time limit.
 std::atomic<uint32_t> g_frame{0}, g_step{0}, g_draws{0};
@@ -175,12 +225,76 @@ struct PartTimer {
 // 0x2208 (4 draw, 6 resolve), texture fetch constant 0 0x4800-0x4805 (base address in 0x4801), resolves: RB_COPY_CONTROL
 // 0x2318, RB_COPY_DEST_BASE 0x2319, _PITCH 0x231A, _INFO 0x231B).
 std::atomic<uint32_t> g_dump_frame{~0u};
+// --neon_survey: per preset (g_survey_preset, -1 = not counting: the first second after a change), every GPU draw
+// tallied by its kind and state; written by WriteSurvey when --neon_exit_after is reached.
+struct SurveyPreset {
+  uint32_t frames = 0, draws = 0, clears = 0, resolves = 0, backbuffer = 0;
+  std::map<std::pair<uint64_t, uint64_t>, uint32_t> shaders;   // (vs, ps) hash -> draws
+  std::map<std::string, uint32_t> states;  // "surface pitch / format, blend, mode, tex0 format" -> draws
+};
+std::mutex g_survey_mutex;
+std::map<int32_t, SurveyPreset> g_survey;
+std::atomic<int32_t> g_survey_preset{-1};
+bool g_surveying = false;
+void SurveyDraw(const rex::graphics::DrawFilterInfo& info) {
+  const int32_t preset = g_survey_preset.load(std::memory_order_relaxed);
+  if (preset < 0) return;
+  const uint32_t* r = info.registers;
+  std::lock_guard lock(g_survey_mutex);
+  SurveyPreset& s = g_survey[preset];
+  if (r[0x2208] == 6) {  // RB_MODECONTROL 6 = resolve (copy out of EDRAM)
+    ++s.resolves;
+    ++s.states[fmt::format("resolve copy {:08X} dest_info {:08X} pitch {:08X}", r[0x2318], r[0x231B], r[0x231A])];
+    return;
+  }
+  const bool clear = (r[0x2104] & 0xFFF0) != 0;
+  if (clear) ++s.clears; else ++s.draws;
+  if ((r[0x2000] & 0x3FFF) == 0x500) ++s.backbuffer;
+  if (!clear) ++s.shaders[{info.vertex_shader_hash, info.pixel_shader_hash}];
+  ++s.states[fmt::format("{} pitch {:X} fmt {:X} mask {:04X} blend {:08X} colorctl {:08X} depth {:08X} cull {:08X} "
+                         "tex0 {}",
+                         clear ? "clear" : "draw", r[0x2000] & 0x3FFF, (r[0x2001] >> 16) & 0xF, r[0x2104] & 0xFFFF,
+                         r[0x2201], r[0x2202], r[0x2200], r[0x2205],
+                         (r[0x4800] & 3) == 2 ? fmt::format("{:X}x{:X} fmt {:X}", (r[0x4802] & 0x1FFF) + 1,
+                                                            ((r[0x4802] >> 13) & 0x1FFF) + 1, r[0x4801] & 0x3F)
+                                              : std::string("none"))];
+}
+void WriteSurvey() {
+  const std::string path = REXCVAR_GET(neon_survey);
+  FILE* f = path.empty() ? nullptr : std::fopen(path.c_str(), "w");
+  if (!f) return;
+  std::lock_guard lock(g_survey_mutex);
+  std::map<std::pair<uint64_t, uint64_t>, uint32_t> all_shaders;
+  std::map<std::string, uint32_t> all_states;
+  for (auto& [preset, s] : g_survey) {
+    const double n = std::max(1u, s.frames);
+    std::fprintf(f, "preset %d: %u frames, per frame %.1f draws, %.1f clears, %.1f resolves, %.1f onto the backbuffer, "
+                 "%zu shader pairs\n", preset, s.frames, s.draws / n, s.clears / n, s.resolves / n, s.backbuffer / n,
+                 s.shaders.size());
+    for (auto& [k, c] : s.shaders) {
+      std::fprintf(f, "  vs %016llX ps %016llX  %.1f\n", (unsigned long long)k.first, (unsigned long long)k.second, c / n);
+      all_shaders[k] += c;
+    }
+    for (auto& [k, c] : s.states) all_states[k] += c;
+  }
+  std::fprintf(f, "\nALL: %zu shader pairs\n", all_shaders.size());
+  for (auto& [k, c] : all_shaders) {
+    uint32_t presets = 0;
+    for (auto& [p, s] : g_survey) presets += s.shaders.count(k) != 0;
+    std::fprintf(f, "  vs %016llX ps %016llX  draws %u  presets %u\n", (unsigned long long)k.first,
+                 (unsigned long long)k.second, c, presets);
+  }
+  std::fprintf(f, "\nALL: %zu states\n", all_states.size());
+  for (auto& [k, c] : all_states) std::fprintf(f, "  %8u  %s\n", c, k.c_str());
+  std::fclose(f);
+}
 bool fix_clear_mask = true, fill_screen = true;
 uint32_t suppress = 0, edram_base = 0;
 void DumpDrawInputs(const uint32_t* r);
 uint32_t CountDraws(const rex::graphics::DrawFilterInfo& info, rex::graphics::DrawRegisterWrite* writes,
                     uint32_t max_writes) {
   const uint32_t n = g_draws.fetch_add(1, std::memory_order_relaxed);
+  if (g_surveying) SurveyDraw(info);
   if (const uint32_t yak = g_yak_physical.load(std::memory_order_relaxed); yak != 0) {
     for (uint32_t t = 0; t < 16; ++t) {
       if ((info.registers[0x4800 + t * 6] & 3) == 2 && (info.registers[0x4801 + t * 6] & 0x1FFFF000) == yak) {
@@ -258,9 +372,12 @@ uint32_t CountDraws(const rex::graphics::DrawFilterInfo& info, rex::graphics::Dr
       DumpDrawInputs(r);
       // float constants: vertex c0-c7 (0x4000), pixel c0-c3 (0x4400, D3D's pixel constants start at 256)
       std::string vc, pc;
-      for (uint32_t i = 0; i < 32; ++i)
+      for (uint32_t i = 0; i < 36; ++i)
         vc += fmt::format(" {:.3g}", f(0x4000 + i));
       for (uint32_t i = 0; i < 16; ++i)
+        pc += fmt::format(" {:.3g}", f(0x4400 + i));
+      pc += " | c30 c31";   // the shaders' literal constants (native Neon assumed 1 / 0)
+      for (uint32_t i = 120; i < 128; ++i)
         pc += fmt::format(" {:.3g}", f(0x4400 + i));
       REXLOG_INFO("neon draw consts: vs{} | ps{}", vc, pc);
       std::string slots;  // texture fetch constants 0-3: 6 dwords each from 0x4800; base in dword 1
@@ -308,6 +425,7 @@ void StartWatchdog() {
   fill_screen = REXCVAR_GET(neon_fill_screen);
   suppress = uint32_t(REXCVAR_GET(neon_suppress));
   edram_base = uint32_t(REXCVAR_GET(neon_edram_base)) & 0xFFF;
+  g_surveying = !REXCVAR_GET(neon_survey).empty();
   rex::graphics::SetDrawRegisterFilter(CountDraws);
   const int32_t exit_after = REXCVAR_GET(neon_exit_after);
   std::thread([exit_after] {
@@ -336,6 +454,8 @@ void StartWatchdog() {
       last_frame = frame, last_draws = draws;
       if (exit_after > 0 && std::chrono::steady_clock::now() - start >= std::chrono::seconds(exit_after)) {
         REXLOG_INFO("neon: --neon_exit_after={} reached, quitting", exit_after);
+        g_survey_preset = -1;
+        WriteSurvey();
         rex::FlushLogging();
         TerminateProcess(GetCurrentProcess(), 0);
       }
@@ -415,7 +535,11 @@ uint32_t LoadYakTexture(PPCContext& ctx, uint8_t* base) {
     // 12-31, under the 0xE0000000 mapping alias) and format k_8_8_8_8 with an 8-in-32 swap - so each texel is a
     // big-endian 0xAARRGGBB word, as the Xbox CPU would write it.
     const uint32_t fetch0 = Load32(texture + 0x10), fetch1 = Load32(texture + 0x14);
-    const uint32_t pitch = ((fetch0 >> 22) & 0x1FF) * 32, physical = fetch1 & 0x1FFFF000;
+    // The address field is the texture's address in the 0xE0000000 (4 KB-page physical) range; that range maps to
+    // physical memory 0x1000 further on (Xenia's heap offset), which is where the GPU reads it - at draw time the
+    // fetch constant holds physical + 0x1000. Written at the field's value, every row landed 4 KB early: the
+    // picture wrapped, with black, transparent bars (presets 11 and 29, against native Neon, 2026-12-11).
+    const uint32_t pitch = ((fetch0 >> 22) & 0x1FF) * 32, physical = (fetch1 & 0x1FFFF000) + 0x1000;
     uint8_t* texels = rex::Runtime::instance()->memory()->TranslatePhysical<uint8_t*>(physical);
     for (int y = 0; y < height; ++y) {
       for (int x = 0; x < width; ++x) {
@@ -432,6 +556,37 @@ uint32_t LoadYakTexture(PPCContext& ctx, uint8_t* base) {
   }
   stbi_image_free(pixels);
   return texture;
+}
+
+// --neon_dump_state (tests: comparing with Gridrunner Revolution's engine): the bank state+0x1D4D4 - chain pointers
+// from +8 (bank+4 = the preset's +0x48); a chain: layer count at +0, layer pointers from +8; a layer:
+// type +0, a +4, ints +832, floats +1024, on +1236 (sub_92437F00 applies a preset into them).
+void DumpState(uint32_t state, int preset) {
+  FILE* f = std::fopen(fmt::format("logs/state_{}.txt", preset).c_str(), "w");
+  if (!f) return;
+  const uint32_t bank = state + 0x1D4D4;   // bank 0 (sub_9243A1E8 -> sub_92439328 -> sub_92438A78: banks of 40 bytes; every dashboard preset uses 0)
+  std::fprintf(f, "dashboard preset %d bank %08X out %d\n", preset, bank, bank ? int(Load32(bank + 4)) : -1);
+  for (int c = 0; bank && c < 8; ++c) {
+    const uint32_t chain = Load32(bank + 8 + c * 4);
+    if (!chain) continue;
+    const int count = int(Load32(chain));
+    std::fprintf(f, "chain %d: %d layers\n", c, count);
+    for (int k = 0; k < count && k < 32; ++k) {
+      const uint32_t layer = Load32(chain + 8 + k * 4);
+      if (!layer) continue;
+      std::fprintf(f, "  type %d a %d on %d i", int(Load32(layer)), int(Load32(layer + 4)), int(Load32(layer + 1236)));
+      for (int i = 0; i < 16; ++i) std::fprintf(f, " %d", int(Load32(layer + 832 + i * 4)));
+      std::fprintf(f, " f");
+      for (int i = 0; i < 16; ++i) {
+        const uint32_t bits = Load32(layer + 1024 + i * 4);
+        float v;
+        std::memcpy(&v, &bits, 4);
+        std::fprintf(f, " %g", v);
+      }
+      std::fprintf(f, "\n");
+    }
+  }
+  std::fclose(f);
 }
 
 void NeonMain(PPCContext& ctx, uint8_t* base) {
@@ -492,7 +647,8 @@ void NeonMain(PPCContext& ctx, uint8_t* base) {
   auto last_frame_start = start;
   for (uint32_t frame = 0;; ++frame) {
     const auto frame_start = std::chrono::steady_clock::now();
-    const double seconds = std::chrono::duration<double>(frame_start - start).count();
+    const double seconds = REXCVAR_GET(neon_fixed_step) ? frame / 60.0
+                                                        : std::chrono::duration<double>(frame_start - start).count();
     // Preset choices take effect after the first frame (Neon counts its presets on the first RenderFrame).
     if (frame > 0 && next_preset >= 0 && seconds >= next_preset_time) {
       Call(sub_924393F8, ctx, base, uint32_t(next_preset));
@@ -508,6 +664,19 @@ void NeonMain(PPCContext& ctx, uint8_t* base) {
     if (frame > 0 && next_preset < 0 && preset_seconds > 0) {
       next_preset = int32_t(Call(sub_924395C0, ctx, base)) + 1;
       next_preset_time = seconds + preset_seconds;
+    }
+    if (g_surveying && frame > 0) {  // --neon_survey: count a preset's frames from 1 s after it starts
+      static int32_t survey_current = -2;
+      static uint32_t survey_since = 0;
+      const int32_t current = int32_t(Call(sub_924395C0, ctx, base));
+      if (current != survey_current) {
+        survey_current = current, survey_since = frame;
+        g_survey_preset = -1;
+      } else if (frame - survey_since >= 60) {
+        g_survey_preset = current;
+        std::lock_guard lock(g_survey_mutex);
+        ++g_survey[current].frames;
+      }
     }
     std::optional<PartTimer> other_timer{PartTimer{kOther}};
     // Neon takes 24 floats and reads the first 20: band levels 0..1, low to high (audio.h).
@@ -568,17 +737,52 @@ void NeonMain(PPCContext& ctx, uint8_t* base) {
       Call(sub_920B4930, ctx, base, device);
       g_step = 5;
     }
+    if (static std::map<uint32_t, std::string> shots = ParseShots(REXCVAR_GET(neon_shot)); !shots.empty()) {
+      if (auto it = shots.find(frame); it != shots.end()) {
+        // The guest thread waits here, so the GPU finishes this frame and nothing newer reaches the output.
+        std::this_thread::sleep_for(std::chrono::milliseconds(400));
+        SaveGuestOutput(it->second);
+        shots.erase(it);
+        if (shots.empty()) {
+          REXLOG_INFO("neon: last shot taken, quitting");
+          neon_app::Quit();
+        }
+      }
+    }
     PublishReadout(state, pad_state, frame_start, last_frame_start);
+    if (REXCVAR_GET(neon_dump_state)) {   // (tests)
+      static int dumped_preset = -2;
+      static double changed_at = 0.0;
+      static int seen_preset = -1;
+      const int now_preset = int(Call(sub_924395C0, ctx, base));
+      if (now_preset != seen_preset) seen_preset = now_preset, changed_at = seconds;
+      if (seconds - changed_at >= 2.0 && dumped_preset != now_preset) {
+        dumped_preset = now_preset;
+        DumpState(state, now_preset);
+      }
+    }
     // The front buffer the dashboard's Present resolves into (the last resolve of a frame in the draw dump;
     // contents only reach guest memory with --readback_resolve=full).
     // (no dump asked for: g_dump_frame is ~0u, and ~0u + 2 wraps to 1 - every run used to write the layers at frame 1)
     if (g_dump_frame.load() != ~0u && frame == g_dump_frame.load() + 2) {
       REXLOG_INFO("neon front buffer: {}", MemoryStats(0x1F6F8000, 1280 * 720 * 4));
-      // the six 512x512 layers Neon resolves into, raw (tiled) - for Tools/untile.py
-      for (uint32_t layer = 0x1EF77000; layer <= 0x1F577000; layer += 0x100000) {
+      // the 512x512 layers Neon resolves into, raw (tiled) - for Tools/untile.py (the resolve destinations of
+      // preset 2's dumped frame: 1E95F000 .. 1EF5F000, 1 MB apart; earlier builds had them at 1EF77000 ..)
+      for (uint32_t layer = 0x1E95F000; layer <= 0x1EF5F000; layer += 0x100000) {
         const uint8_t* p = rex::Runtime::instance()->memory()->TranslatePhysical<const uint8_t*>(layer);
         if (FILE* f = std::fopen(fmt::format("layer_{:08X}.bin", layer).c_str(), "wb")) {
           std::fwrite(p, 1, 0x100000, f);
+          std::fclose(f);
+        }
+      }
+      // NEON_DUMP_PHYS=<hex address>:<hex size>: any other guest memory (e.g. a CPU-written texture), raw
+      if (const char* e = std::getenv("NEON_DUMP_PHYS")) {
+        const uint32_t at = uint32_t(std::strtoul(e, nullptr, 16));
+        const char* colon = std::strchr(e, ':');
+        const uint32_t size = colon ? uint32_t(std::strtoul(colon + 1, nullptr, 16)) : 0x10000;
+        const uint8_t* p = rex::Runtime::instance()->memory()->TranslatePhysical<const uint8_t*>(at);
+        if (FILE* f = std::fopen(fmt::format("phys_{:08X}.bin", at).c_str(), "wb")) {
+          std::fwrite(p, 1, size, f);
           std::fclose(f);
         }
       }

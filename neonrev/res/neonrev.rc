@@ -1,0 +1,28 @@
+// Windows resources of Neon Rev's d3d9.dll: the icon (a copy of res\icons\neonrev.ico - tools/make_icons.py) and
+// version information.
+#include <winver.h>
+
+1 ICON "neonrev.ico"
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION 1,2,0,0
+PRODUCTVERSION 1,2,0,0
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_DLL
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "FileDescription", "Neon Rev - Gridrunner Revolution's light synth, shown alone (Lightsynth Collection)"
+      VALUE "FileVersion", "1.2"
+      VALUE "ProductName", "Lightsynth Collection"
+      VALUE "ProductVersion", "1.2"
+      VALUE "OriginalFilename", "d3d9.dll"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END

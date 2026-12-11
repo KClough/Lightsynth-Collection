@@ -553,6 +553,8 @@ void BlitterDbgLogReset(void)
 
 /* Host hook (llamasoft-jaguar): every blit launch (B_CMD write), before it runs; registers via vjBlitterRam. */
 void (*vjHostBlit)(uint32_t cmd, uint32_t who) = NULL;
+/* Host hook (llamasoft-vlm): every blit that ran, after it ran (memory final). */
+void (*vjHostBlitDone)(uint32_t cmd, uint32_t who) = NULL;
 const uint8_t *vjBlitterRam(void) { return blitter_ram; }
 
 /* Host switch (llamasoft-vlm): with the accurate engine selected, the plain
@@ -824,6 +826,7 @@ void BlitterWriteWord(uint32_t offset, uint16_t data, uint32_t who/*=UNKNOWN*/)
             BlitterRunAccurate(GET32(blitter_ram, COMMAND));
       }
       blit_in_progress = 0;
+      if (vjHostBlitDone) vjHostBlitDone(hbCmd, who);
 
       /* A blit hardware never finishes (#800/#794).  The accurate engine
        * has run it for one destination wrap period and returned (see

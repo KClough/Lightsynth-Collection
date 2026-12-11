@@ -6,16 +6,21 @@ python -I tools/launcher_art.py [--sheet out.png]
 
   psy   Art\\psychedelia.jpg (already 3:4)
   csp   Art\\colourspace_k7.jpg, cropped to 3:4
+  cst   logs\\art\\cst_1300.bmp: tripatron\\build\\tripatron.exe --program=YAK.PRG --window --window-size=1600x1000
+        --frames=2010 --music=logs\\test120.wav --press=100:glt:5 --rshot=1300:logs\\art\\cst_1300.bmp (CRT++ as the
+        window shows it, the title picture taken away by LT; the middle 3:4)
   trip  Art\\trip partial 3.png (the boxed copy photographed): its printed cover cut out of the photo
   vlm   logs\\art\\vlm_1800.bmp: build\\vlm.exe --headless --frames=1801 --music=logs\\test120.wav --cmd=300:random
         --shot=1800:logs\\art\\vlm_1800.bmp (a 326 x 240 Jaguar picture: a 3:4 cut, scaled up in whole pixels)
   vlm2  logs\art\vlm2_e76.bmp: build\vlm2.exe --headless --frames=200 --music=logs\test120.wav --effect=76
         --hd=1600x1200 --shot=200:logs\art\vlm2_e76.bmp (its high-resolution picture: the middle 3:4)
-  show  the six as slanting bands (show_panel)
+  show  the seven as slanting bands (show_panel)
   neon  logs\\art\\neon_23.png: a PrintWindow capture of neon.exe (neon\\Tools\\
         capture_window.ps1) 23 s into --neon_audio=logs\\test120.wav --neon_preset_seconds=4 --resolution_scale=1
         --fullscreen=false (the window frame and title bar cut off)
-The two made from screenshots get their title written on them (Bahnschrift, glowing), as the covers have theirs.
+  nrev  logs\\art\\nrev_44.png: a full-screen shot (3840 x 2160) of Neon Rev 44 s after the launcher's
+        --autostart=6 (scene 0 as Revolution starts it, no music), the 3:4 cut about its pink tornado
+The ones made from screenshots get their title written on them (Bahnschrift, glowing), as the covers have theirs.
 """
 import os
 import sys
@@ -70,8 +75,8 @@ def title(im, lines, colour):
 
 
 def show_panel(panels):
-    """The Lightshow: the six panels as slanting bands, soft-edged like a vision mixer's wipe, titled."""
-    ids = ['psy', 'csp', 'trip', 'vlm', 'vlm2', 'neon']
+    """The Lightshow: the seven panels as slanting bands, soft-edged like a vision mixer's wipe, titled."""
+    ids = ['psy', 'csp', 'cst', 'trip', 'vlm', 'vlm2', 'neon']
     im = Image.new('RGB', (PW, PH))
     span = PW + 0.45 * PH
     for i, k in enumerate(ids):
@@ -87,6 +92,8 @@ def make():
     out = {}
     out['psy'] = fit34(Image.open(os.path.join(ART, 'psychedelia.jpg')).convert('RGB'))
     out['csp'] = fit34(Image.open(os.path.join(ART, 'colourspace_k7.jpg')).convert('RGB'), cy=0.47)
+    cst = Image.open(os.path.join(SHOTS, 'cst_1300.bmp')).convert('RGB')
+    out['cst'] = title(fit34(cst), [('COLOURSPACE', 150), ('ST', 200)], (255, 85, 95))
     # the boxed copy: the printed cover inside the binder's sleeve
     trip = Image.open(os.path.join(ART, 'trip partial 3.png')).convert('RGB')
     out['trip'] = fit34(trip.crop((262, 108, 735, 780)), cy=0.47)
@@ -100,7 +107,9 @@ def make():
     w, h = neon.size
     neon = neon.crop((13, 58, w - 13, h - 13))   # the window frame and title bar
     out['neon'] = title(fit34(neon), [('NEON', 220)], (80, 200, 255))
-    out['show'] = show_panel(out)
+    out['show'] = show_panel(out)   # (the seven in the Lightshow: not Neon Rev)
+    nrev = Image.open(os.path.join(SHOTS, 'nrev_44.png')).convert('RGB')
+    out['nrev'] = title(fit34(nrev, cx=0.62), [('NEON REV', 170)], (190, 255, 70))
     os.makedirs(OUT, exist_ok=True)
     for k, im in out.items():
         im.save(os.path.join(OUT, k + '.png'))

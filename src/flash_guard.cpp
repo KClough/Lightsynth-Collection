@@ -10,6 +10,10 @@ namespace {
 constexpr double kStep = 0.1;      // a transition: this far from the last extreme
 constexpr double kDarkBelow = 0.8; // ... with its darker side below this
 constexpr int kMaxTransitions = 5; // in any second: 2.5 flashes (the limit is 3: a margin for where a second starts)
+// A held picture is blended only this far from the area's last extreme: clearly inside kStep, so a checker that sums
+// the luminance a little differently never sees a held frame as a transition (2026-12-11: aimed at kStep itself, held
+// frames sat at 0.0995-0.1017 and counts drifted apart - Colourspace ST's T strobe, guard alone: 3.5 flashes / s).
+constexpr double kHoldStep = 0.08;
 
 const float* Linear() {
   static float lin[256];
@@ -43,10 +47,10 @@ void FlashGuard::Luma(const uint32_t* px, unsigned w, unsigned h, double out[kAr
   for (int i = 0; i < 4; ++i) out[i + 1] = q[i] / n;
 }
 
-bool FlashGuard::WouldTurn(const Area& a, double v) const {
+bool FlashGuard::WouldTurn(const Area& a, double v, double step) const {
   if (a.ext < 0) return false;
-  if (a.dir >= 0 && a.ext - v >= kStep && (std::min)(a.ext, v) < kDarkBelow) return true;
-  if (a.dir <= 0 && v - a.ext >= kStep && (std::min)(a.ext, v) < kDarkBelow) return true;
+  if (a.dir >= 0 && a.ext - v >= step && (std::min)(a.ext, v) < kDarkBelow) return true;
+  if (a.dir <= 0 && v - a.ext >= step && (std::min)(a.ext, v) < kDarkBelow) return true;
   return false;
 }
 
@@ -87,7 +91,7 @@ const uint32_t* FlashGuard::Apply(const uint32_t* px, unsigned w, unsigned h, do
   for (int i = 0; i < kAreas; ++i) {
     Area& a = areas_[i];
     while (!a.trans.empty() && t - a.trans.front() >= 1.0) a.trans.pop_front();
-    if (WouldTurn(a, v[i]) && int(a.trans.size()) >= kMaxTransitions) hold = true;
+    if (WouldTurn(a, v[i], kStep) && int(a.trans.size()) >= kMaxTransitions) hold = true;
   }
   const uint32_t* out = px;
   if (hold) {
@@ -110,7 +114,7 @@ const uint32_t* FlashGuard::Apply(const uint32_t* px, unsigned w, unsigned h, do
       double bv[kAreas];
       Luma(blend_.data(), w, h, bv);
       for (int i = 0; i < kAreas; ++i)
-        if (int(areas_[i].trans.size()) >= kMaxTransitions && WouldTurn(areas_[i], bv[i])) return false;
+        if (int(areas_[i].trans.size()) >= kMaxTransitions && WouldTurn(areas_[i], bv[i], kHoldStep)) return false;
       return true;
     };
     double lo = 0, hi = 1;

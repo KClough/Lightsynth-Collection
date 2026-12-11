@@ -25,7 +25,9 @@
 #include "cpu.h"
 #include "crash.h"
 #include "crt.h"
+#include "cspace.h"
 #include "disk.h"
+#include "flash_guard.h"
 #include "games.h"
 #include "glyphs.h"
 #include "input.h"
@@ -45,6 +47,7 @@ namespace {
 
 struct Options {
   std::string disk;        // --disk=<folder or image>: Trip-A-Tron's files (else found: games.cpp)
+  std::string program;     // --program=TRIP.PRG (Trip-A-Tron, the default) | YAK.PRG (Colourspace ST)
   std::string log;         // --log=<file>
   std::string userdata;    // --userdata=<dir>: saves, settings and log there (tests: keep the player's own)
   bool trace_tos = false;  // --trace-tos
@@ -73,6 +76,7 @@ struct Options {
   std::string music;       // --music=<file>: Trip-A-Tron hears this file instead of the PC (tests)
   int trip_music = -1;     // --trip-music=0|1|2: the music mode for this run
   std::map<int, std::string> shots;   // --shot=N:<file.bmp>: the ST's picture
+  std::string lumalog;                // --lumalog=<file>: the picture's luminance per frame (tools/flash_check.py)
   std::map<int, std::string> rshots;  // --rshot=N:<file.bmp>: the screen as shown (CRT look included)
   // --press=N:<what>[:frames]: from frame N hold a key (SDL scancode name), "j0"/"j1" + fire|up|down|left|right,
   // "pad" + an SDL gamepad button name, or the test pad (g...: see RunTrip), mleft / mright / mx<dx> / my<dy>
@@ -118,6 +122,7 @@ Options ParseArgs(int argc, char** argv) {
     else if (Arg(a, "frames", &v)) o.frames = std::atoi(v.c_str());
     else if (Arg(a, "wav", &v)) o.wav = v;
     else if (Arg(a, "shot", &v)) o.shots[std::atoi(v.c_str())] = v.substr(v.find(':') + 1);
+    else if (Arg(a, "lumalog", &v)) o.lumalog = v;
     else if (Arg(a, "rshot", &v)) o.rshots[std::atoi(v.c_str())] = v.substr(v.find(':') + 1);
     else if (Arg(a, "press", &v)) {
       size_t c1 = v.find(':'), c2 = v.find(':', c1 + 1);
@@ -170,7 +175,7 @@ Options ParseArgs(int argc, char** argv) {
     else if (Arg(a, "showcase-pos", &v)) std::sscanf(v.c_str(), "%d,%d", &o.show_x, &o.show_y);
     else if (Arg(a, "showcase-fit", &v)) o.show_fill = v != "whole";
     else if (Arg(a, "show-pad", &v)) show_pad::Open(v);   // the Lightshow's viewer (show_pad.h)
-    else if (Arg(a, "program", &v)) {}         // (always TRIP.PRG; the launcher still passes it)
+    else if (Arg(a, "program", &v)) o.program = v;
     else if (Arg(a, "aspect", &v)) o.pal_aspect = v != "square";
     else if (Arg(a, "window-size", &v)) std::sscanf(v.c_str(), "%dx%d", &o.window_w, &o.window_h);
     else if (Arg(a, "cpu", &v)) o.cpu_speed = std::max(1, std::atoi(v.c_str()));
@@ -195,6 +200,31 @@ void SaveRenderShot(SDL_Renderer* r, const std::string& path) {
     if (SDL_SaveBMP(s, path.c_str())) LOG("screenshot %s", path.c_str());
     SDL_DestroySurface(s);
   }
+}
+
+// --lumalog (tests: ..\tools\flash_check.py): the picture's mean relative luminance (WCAG 2.x: linear sRGB, 0..1),
+// whole and per quarter (top left, top right, bottom left, bottom right), one line per frame (as the collection's
+// synth8_main.cpp).
+void LogLuma(std::FILE* o, int frame, const uint32_t* px, int w, int h) {
+  static float lin[256];
+  static bool init = false;
+  if (!init) {
+    for (int i = 0; i < 256; ++i) {
+      const float c = i / 255.f;
+      lin[i] = c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f);
+    }
+    init = true;
+  }
+  double q[4] = {0, 0, 0, 0};
+  for (int y = 0; y < h; ++y)
+    for (int x = 0; x < w; ++x) {
+      const uint32_t p = px[size_t(y) * w + x];
+      q[(y >= h / 2 ? 2 : 0) + (x >= w / 2 ? 1 : 0)] +=
+          0.2126f * lin[(p >> 16) & 0xFF] + 0.7152f * lin[(p >> 8) & 0xFF] + 0.0722f * lin[p & 0xFF];
+    }
+  const double n = (std::max)(1.0, double(w) * h / 4);
+  std::fprintf(o, "%d %.4f %.4f %.4f %.4f %.4f\n", frame, (q[0] + q[1] + q[2] + q[3]) / (4 * n), q[0] / n, q[1] / n,
+               q[2] / n, q[3] / n);
 }
 
 void SaveShot(const st::Machine& m, const std::string& path) {
@@ -296,6 +326,9 @@ struct Context {
   fs::path userdata;   // the userdata folder itself: savestates
   std::string disk_path;
   std::map<std::string, disk::Bytes> disk_files;  // as on the disk
+  bool trip = true;          // Trip-A-Tron (its own pad, music and overlay: tripatron.cpp); else Colourspace ST
+  std::string title = "Trip-A-Tron";
+  std::string state_id = "tripatron";   // its savestates' id (userdata\states\<id>): the game's id
   SDL_Window* window = nullptr;
   SDL_Renderer* renderer = nullptr;
   SDL_Texture* texture = nullptr;
@@ -307,7 +340,6 @@ struct Context {
 };
 
 constexpr int kRate = 48000;
-constexpr const char* kStateId = "tripatron";   // its savestates' id (userdata\states\tripatron)
 
 // The disk's files with the saved ones (userdata\: high scores the games wrote) over them.
 std::map<std::string, disk::Bytes> FilesWithSaves(const Context& c) {
@@ -333,6 +365,7 @@ std::map<std::string, disk::Bytes> FilesWithSaves(const Context& c) {
 // After a settings change: every module rereads its settings.
 void ApplySettings() {
   trip::LoadSettings();
+  cspace::LoadSettings();
   crt::LoadSettings();
 }
 
@@ -355,7 +388,7 @@ void RunTrip(Context& c, const std::string& program_name) {
     if (error.empty()) error = program_name + " not found";
     std::string msg = c.disk_path + ":\n" + error;
     LOG("%s", msg.c_str());
-    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Trip-A-Tron", msg.c_str(), c.window);
+    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, c.title.c_str(), msg.c_str(), c.window);
     return;
   }
   LOG("starting %s: %zu bytes, %zu relocations", program_name.c_str(), program.text.size(), program.relocs.size());
@@ -363,12 +396,21 @@ void RunTrip(Context& c, const std::string& program_name) {
   auto machine_owner = std::make_unique<st::Machine>();
   st::Machine& machine = *machine_owner;
   machine.trace_tos = opt.trace_tos;
+  if (c.trip) {
+    machine.Reserve(trip::kKmlReserve);   // (our music KML lives there: tripatron.cpp InjectKml)
+    if (auto g = files.find("DEMO2.KML"); g != files.end()) trip::SetGuestBank(g->second);
+  }
   if (!machine.Load(program, std::move(files), c.save_dir.string(), &error)) {
     LOG("load failed: %s", error.c_str());
     return;
   }
   input::Reset();
   trip::Reset();
+  cspace::Reset();
+  if (!c.trip) {
+    cspace::SetShowcase(opt.showcase);
+    if (opt.trip_music >= 0) cspace::SetMusicMode(opt.trip_music);
+  }
   pad::Reset();
   if (!opt.music.empty()) music::StartTestFile(opt.music);
   if (opt.trip_music >= 0) trip::SetMusicMode(opt.trip_music);
@@ -398,7 +440,7 @@ void RunTrip(Context& c, const std::string& program_name) {
   bool menu_resync = false;  // closed: the frame clock starts again from now
   int menu_ticks = 0;
   auto open_menu = [&]() {
-    menu::Open("Trip-A-Tron");
+    menu::Open(c.title.c_str());
     machine.Audio().clear();
     if (audio) SDL_ClearAudioStream(audio);
     menu_ticks = -1;  // the menu's frames, counted from 0 (tests)
@@ -417,14 +459,14 @@ void RunTrip(Context& c, const std::string& program_name) {
   };
   // Savestates (savestate.h): the menu's SAVE STATES rows, done between frames.
   menu::SetStatePeek([&c](int slot, savestate::Info* info) {
-    return savestate::Peek(savestate::SlotPath(c.userdata, kStateId, slot), kStateId, info);
+    return savestate::Peek(savestate::SlotPath(c.userdata, c.state_id, slot), c.state_id, info);
   });
   auto do_state = [&](bool save, int slot) {
-    const fs::path path = savestate::SlotPath(c.userdata, kStateId, slot);
+    const fs::path path = savestate::SlotPath(c.userdata, c.state_id, slot);
     std::string error;
     const savestate::Info picture = save ? StatePicture(machine) : savestate::Info{};
-    const bool ok = save ? savestate::Save(path, machine, kStateId, program_name, &error, &picture)
-                         : savestate::Load(path, machine, kStateId, program_name, &error);
+    const bool ok = save ? savestate::Save(path, machine, c.state_id, program_name, &error, &picture)
+                         : savestate::Load(path, machine, c.state_id, program_name, &error);
     if (!ok) LOG("savestate: slot %d not %s: %s", slot, save ? "saved" : "loaded", error.c_str());
     if (ok && !save) {  // a moment from elsewhere: no sound queued from before, the frame clock from now
       machine.Audio().clear(), machine.AudioSide().clear();
@@ -449,6 +491,10 @@ void RunTrip(Context& c, const std::string& program_name) {
   };
   float mouse_x = 0, mouse_y = 0;  // ST mouse movement not sent yet
   if (window) SDL_SetWindowRelativeMouseMode(window, true);
+  // Colourspace ST: the picture shown goes through the flash guard (flash_guard.h; Trip-A-Tron has its own
+  // calm settings). shown_px = the last frame's picture as shown.
+  FlashGuard flash_guard;
+  const uint32_t* shown_px = machine.Frame();
   while (running) {
     SDL_Event e;
     while (SDL_PollEvent(&e)) {
@@ -534,8 +580,8 @@ void RunTrip(Context& c, const std::string& program_name) {
         const bool save = frame == opt.state_save_frame;
         std::string error;
         const fs::path path(save ? opt.state_save_file : opt.state_load_file);
-        bool ok = save ? savestate::Save(path, machine, kStateId, program_name, &error)
-                       : savestate::Load(path, machine, kStateId, program_name, &error);
+        bool ok = save ? savestate::Save(path, machine, c.state_id, program_name, &error)
+                       : savestate::Load(path, machine, c.state_id, program_name, &error);
         LOG("state test: %s at frame %d: %s", save ? "save" : "load", frame, ok ? "ok" : error.c_str());
       }
       SDL_MouseButtonFlags mb = opt.headless || opt.showcase ? 0 : SDL_GetMouseState(nullptr, nullptr);
@@ -579,11 +625,12 @@ void RunTrip(Context& c, const std::string& program_name) {
       if (test_pad) {
         pad::SetTest({true, tp.lx, tp.ly, tp.rx, tp.ry, tp.lt, tp.rt, tp.buttons});
         trip::SetTestPad(tp);
+        cspace::SetTestPad(tp);
       }
       pad::Poll(input::FirstPad());
       int dx = int(mouse_x), dy = int(mouse_y);
       mouse_x -= float(dx), mouse_y -= float(dy);
-      if (opt.showcase) {  // starts itself: a left click on the title, then Esc on the Control Panel
+      if (opt.showcase && c.trip) {  // starts itself: a left click on the title, then Esc on the Control Panel
         static int title_frames = 0, panel_frames = 0, state_was = -99;
         const int state = trip::State(machine);
         if (state != state_was) LOG("showcase: Trip-A-Tron state %d at frame %d", state, frame), state_was = state;
@@ -597,7 +644,14 @@ void RunTrip(Context& c, const std::string& program_name) {
         if (state == 2 && panel_frames == 28) machine.KeyEvent(0x01, false);
         if (state != 2) panel_frames = 0;
       }
-      trip::Update(&machine, input::FirstPad(), dx, dy, buttons);
+      if (c.trip) trip::Update(&machine, input::FirstPad(), dx, dy, buttons);
+      else {
+        cspace::Update(&machine, input::FirstPad(), dx, dy, buttons);
+        // Its strobes (T continuous, Q single) turn colour 0 white ($777) for 2-5 frames - 10 a second for T: the
+        // calm background makes them a glow / a soft pulse (photosensitivity, PLAN.md; tools/flash_check.py).
+        static const bool raw_strobe = SDL_getenv("CST_RAW_STROBE") != nullptr;  // tests: the guard alone
+        machine.SetCalmBackground(!raw_strobe);
+      }
       for (const auto& p : opt.presses) {  // scripted input (tests)
         if (frame < p.frame || frame >= p.frame + p.length) continue;
         if (p.what[0] == 'j') {
@@ -638,7 +692,7 @@ void RunTrip(Context& c, const std::string& program_name) {
       if (frame == opt.profile_to) cpu::g_profile = nullptr, WriteProfile(opt.profile_file);
       // The faster CPU while performing (state 0): its drawing keeps up; the rest runs at the ST's own speed.
       const bool forced = opt.cpu_all && frame >= opt.cpu_all_from;
-      machine.SetCpuSpeed(forced ? opt.cpu_all : trip::State(machine) == 0 ? opt.cpu_speed : 1);
+      machine.SetCpuSpeed(forced ? opt.cpu_all : c.trip && trip::State(machine) == 0 ? opt.cpu_speed : 1);
       if (!machine.RunFrame()) running = false;
       ++frame;
       ++stats_frames;
@@ -673,6 +727,12 @@ void RunTrip(Context& c, const std::string& program_name) {
       }
       auto shot = opt.shots.find(frame);
       if (shot != opt.shots.end()) SaveShot(machine, shot->second);
+      shown_px = c.trip || machine.FrameWidth() != st::kScreenW
+                     ? machine.Frame()
+                     : flash_guard.Apply(machine.Frame(), unsigned(machine.FrameWidth()),
+                                         unsigned(machine.FrameHeight()), frame / 50.0);
+      static std::FILE* lumalog = opt.lumalog.empty() ? nullptr : std::fopen(opt.lumalog.c_str(), "w");
+      if (lumalog) LogLuma(lumalog, frame, shown_px, machine.FrameWidth(), machine.FrameHeight());
       if (opt.frames && frame >= opt.frames) running = false;
     }
 
@@ -703,12 +763,12 @@ void RunTrip(Context& c, const std::string& program_name) {
     if (renderer) {
       // Medium resolution (640 wide: some tool screens) has its own texture, drawn into the same picture.
       SDL_Texture* shown = machine.FrameWidth() > st::kScreenW && c.texture_wide ? c.texture_wide : texture;
-      SDL_UpdateTexture(shown, nullptr, machine.Frame(), machine.FrameWidth() * 4);
+      SDL_UpdateTexture(shown, nullptr, shown_px, machine.FrameWidth() * 4);
       SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
       SDL_RenderClear(renderer);
       SDL_FRect view{0, 0, float(st::kScreenW), float(view_h)};
       crt::DrawPicture(renderer, shown, view);
-      const char* hint = menu::IsOpen() || opt.showcase ? nullptr : input::Hint(&machine);
+      const char* hint = menu::IsOpen() || opt.showcase ? nullptr : c.trip ? input::Hint(&machine) : cspace::Hint();
       if (hint) {  // 8x8 font in the logical space, lines at the top (its Control Panel fills the bottom)
         std::vector<std::string> lines;
         for (const char* p = hint; *p;) {
@@ -727,7 +787,7 @@ void RunTrip(Context& c, const std::string& program_name) {
           y += 10;
         }
       }
-      if (!menu::IsOpen() && !opt.showcase) trip::DrawOverlay(renderer, float(view_h));
+      if (!menu::IsOpen() && !opt.showcase && c.trip) trip::DrawOverlay(renderer, float(view_h));
       if (menu::IsOpen()) {
         menu::Render(renderer);
         auto ms = opt.menushots.find(menu_ticks);
@@ -800,8 +860,11 @@ void RunEntry(Context& c, const games::Game& g) {
     SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, g.name.c_str(), msg.c_str(), c.window);
   };
   if (g.source.empty())
-    return fail("Trip-A-Tron's files (the folder with TRIP1.TOS) weren't found in game\\ next to the program or in a "
-                "Private\\ folder above it.");
+    return fail(games::IsColourspace(g)
+                    ? "Colourspace ST's disk (an .msa or .st image with YAK.PRG on it) wasn't found in game\\ next to "
+                      "the program or in a Private\\ folder above it."
+                    : "Trip-A-Tron's files (the folder with TRIP1.TOS) weren't found in game\\ next to the program or "
+                      "in a Private\\ folder above it.");
   std::string error;
   std::map<std::string, disk::Bytes> files = games::ReadSource(g.source, &error);
   if (files.empty()) return fail(g.source.string() + ":\n" + (error.empty() ? "no files" : error));
@@ -810,7 +873,7 @@ void RunEntry(Context& c, const games::Game& g) {
   fs::create_directories(c.save_dir, ec);
   c.disk_files = files;
   c.disk_path = g.source.string();
-  if (!fs::exists(c.save_dir / g.program, ec) && !Install(c, g, files))
+  if (!g.install.empty() && !fs::exists(c.save_dir / g.program, ec) && !Install(c, g, files))
     return fail(g.name + " couldn't be installed from " + g.source.string());
   crt::SetGame(g.id);  // its own CRT look
   RunTrip(c, g.program);
@@ -840,7 +903,10 @@ int main(int argc, char** argv) {
   input::SetNoPads(opt.showcase);
   if (opt.showcase && opt.trip_music < 0) opt.trip_music = 2;   // (the music in full charge)
   trip::LoadSettings();
-  const games::Game game = games::Find(opt.disk);
+  const games::Game game = games::Find(opt.program, opt.disk);
+  c.trip = !games::IsColourspace(game);
+  if (!c.trip) c.title = "Colourspace ST";
+  c.state_id = game.id;
   settings::Save();  // so every setting is in the file, with its default
 
   SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
@@ -856,7 +922,7 @@ int main(int argc, char** argv) {
   // Picture height in a 320-wide space: PAL pixel aspect (14.75 / 8) / 2 = 0.92 -> 200 / 0.92 = 217.
   c.view_h = opt.pal_aspect ? int(std::lround(st::kScreenH * 2.0 * 8.0 / 14.75)) : st::kScreenH;
   if (!opt.headless) {
-    c.window = SDL_CreateWindow("Trip-A-Tron", opt.window_w > 0 ? opt.window_w : st::kScreenW * 4,
+    c.window = SDL_CreateWindow(c.title.c_str(), opt.window_w > 0 ? opt.window_w : st::kScreenW * 4,
                                 opt.window_h > 0 ? opt.window_h : st::kScreenH * 4,
                                 SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY |
                                     (opt.show_x != INT_MIN ? SDL_WINDOW_HIDDEN | SDL_WINDOW_NOT_FOCUSABLE : 0));

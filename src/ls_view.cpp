@@ -28,10 +28,12 @@ struct Style {          // per program: accent colour, motion (0 calm .. 1 wild)
 const Style kStyles[] = {   // each program's colour, the same as its own menu's accent
     {"psy", {0.4f, 1.f, 0.5f}, 0.6f},                   // Psychedelia (synth8_main.cpp kTitles)
     {"csp", {1.f, 0.55f, 0.2f}, 0.5f},                  // Colourspace
+    {"cst", {1.f, 85 / 255.f, 95 / 255.f}, 0.6f},       // Colourspace ST: coral (tripatron settings_menu.cpp)
     {"trip", {1.f, 210 / 255.f, 60 / 255.f}, 0.7f},     // Trip-A-Tron: the cover's gold (its Lightsynth menu too)
     {"vlm", {1.f, 120 / 255.f, 220 / 255.f}, 0.8f},     // VLM (vlm_menu.cpp)
     {"vlm2", {60 / 255.f, 220 / 255.f, 200 / 255.f}, 0.8f},  // VLM-2 (vlm2_menu.cpp)
     {"neon", {80 / 255.f, 200 / 255.f, 1.f}, 0.9f},     // Neon: the dashboard's blue (its menu too)
+    {"nrev", {190 / 255.f, 1.f, 70 / 255.f}, 0.8f},     // Neon Rev: lime (its menu: neonrev\src\d3d9_proxy.cpp)
     {"show", {0.85f, 0.7f, 1.f}, 0.7f},                 // the Lightshow (ls_show.cpp): all of them, mixed
     {"more", {1.f, 95 / 255.f, 95 / 255.f}, 0.35f},     // ALSO BY LLAMASOFT: a warm red (gold is Trip-A-Tron's)
 };
@@ -423,6 +425,37 @@ void BgCsp(Art& art, float t, float a, float dt) {
   }
 }
 
+// Colourspace ST: the light (a wandering point) plotting little ST-pixel dashes at its four- / six-way mirror
+// images, the colours cycling as its palettes do, into a slowly turning feedback - beaded arms around the middle, as
+// its pinwheels; the symmetry changes on strong beats, the bass spreads the dashes.
+void BgCst(Art& art, float t, float a, float dt) {
+  const float k = std::clamp(dt * 60.f, 0.f, 3.f);
+  if (g_mus.beat && g_mus.pulse > 0.8f) art.sides = art.sides == 4 ? 6 : 4;
+  const float f = std::pow(0.955f, k);
+  SDL_Texture* fb = Feedback(art, 1.f, 0.35f * k, {f, f * 0.97f, f}, [&](float fw, float fh) {
+    const float px = fh / 160;   // an ST pixel
+    const float r = fh * (0.16f + 0.14f * std::sin(t * 0.37f) + 0.08f * g_mus.bass);
+    const float q = t * (0.7f + 0.6f * g_mus.mid) + std::sin(t * 0.23f) * 2;
+    const float lx = std::cos(q) * r + std::sin(t * 1.3f) * fh * 0.05f, ly = std::sin(q * 1.4f) * r;
+    const int n = art.sides;
+    SDL_SetRenderDrawBlendMode(g_ren, SDL_BLENDMODE_ADD);
+    for (int d = 0; d < 3; ++d) {   // the pattern shape: three dashes about the light
+      const Col c = Hsl(std::fmod(t * 90.f + d * 40.f, 360.f), 1, 0.55f);
+      SDL_SetRenderDrawColorFloat(g_ren, c.r, c.g, c.b, 0.75f);
+      const float off = (d - 1) * px * (4 + 6 * g_mus.bass);
+      for (int m = 0; m < n; ++m) {   // turned n ways round the middle, every other one mirrored
+        const float ang = m * 2 * kPi / n, y0 = m & 1 ? -ly : ly;
+        const float x = lx + off, y = y0 + off * 0.5f;
+        const float rx = x * std::cos(ang) - y * std::sin(ang), ry = x * std::sin(ang) + y * std::cos(ang);
+        const SDL_FRect rc{fw / 2 + rx * 1.3f, fh / 2 + ry, px * 3, px};
+        SDL_RenderFillRect(g_ren, &rc);
+      }
+    }
+  });
+  Fill(0, 0, W(), H(), {0, 0, 0}, 0.5f * a);
+  ShowFeedback(fb, 0.95f * a);
+}
+
 // Trip-A-Tron: a spinning vector polygon drawn into a feedback buffer, so its echoes spiral out; the sides change on
 // strong beats, the size follows the bass, the spin the mids, the colour cycles.
 void BgTrip(Art& art, float t, float a, float dt) {
@@ -520,18 +553,53 @@ void BgNeon(Art& art, float t, float a, float dt) {
   ShowFeedback(fb, a);
 }
 
-// The Lightshow: the six backgrounds in turn, as the show does it - each on for 8 s, crossfading into the next,
+// Neon Rev: a Gridrunner grid in Neon's feedback - lime lines across and down, each rippling with a band of the
+// music, flying outwards and slowly turning; a magenta ribbon sweeps through it, brighter on the beats.
+void BgNrev(Art& art, float t, float a, float dt) {
+  const float k = std::clamp(dt * 60.f, 0.f, 3.f);
+  const float f = std::pow(0.95f, k);
+  SDL_Texture* fb = Feedback(art, std::pow(1.01f, k), 0.25f * k, {f * 0.95f, f, f * 0.97f}, [&](float fw, float fh) {
+    const float cx = fw / 2, cy = fh / 2, span = fh * 0.34f;
+    const Col lime{190 / 255.f, 1, 70 / 255.f}, magenta{1, 70 / 255.f, 200 / 255.f};
+    const int n = 7, seg = 12;
+    for (int i = 0; i < n; ++i) {
+      const float u = (i / float(n - 1) - 0.5f) * 2;   // -1..1
+      const float b = g_mus.bands[(i * 3) % music::kBands];
+      const float wob = span * 0.06f * b;
+      for (int s = 0; s < seg; ++s) {   // a line across (y = u) and one down (x = u), bent by the band
+        const float v0 = (s / float(seg) - 0.5f) * 2, v1 = ((s + 1) / float(seg) - 0.5f) * 2;
+        const float o0 = wob * std::sin(v0 * 4 + t * 2 + i), o1 = wob * std::sin(v1 * 4 + t * 2 + i);
+        Beam(cx + v0 * span * 1.3f, cy + u * span + o0, cx + v1 * span * 1.3f, cy + u * span + o1, 2 + 3 * b, lime,
+             0.35f + 0.4f * b);
+        Beam(cx + u * span * 1.3f + o0, cy + v0 * span, cx + u * span * 1.3f + o1, cy + v1 * span, 2 + 3 * b, lime,
+             0.35f + 0.4f * b);
+      }
+    }
+    const int m = 40;   // the ribbon: a Lissajous sweep
+    for (int i = 0; i < m; ++i) {
+      const float s0 = t * 0.7f + i * 0.05f, s1 = s0 + 0.05f;
+      Beam(cx + std::sin(s0 * 1.3f) * span * 1.4f, cy + std::sin(s0 * 2.1f) * span,
+           cx + std::sin(s1 * 1.3f) * span * 1.4f, cy + std::sin(s1 * 2.1f) * span, 5 + 8 * g_mus.pulse, magenta,
+           (0.25f + 0.6f * g_mus.pulse) * (i / float(m)));
+    }
+  });
+  Fill(0, 0, W(), H(), {0, 0, 0}, 0.5f * a);
+  ShowFeedback(fb, 0.95f * a);
+}
+
+// The Lightshow: the seven backgrounds in turn, as the show does it - each on for 8 s, crossfading into the next,
 // with the one after that added faintly underneath (each with its own buffers).
-constexpr int kShowBgs = 6;
+constexpr int kShowBgs = 7;
 Art g_show_art[kShowBgs];
 
 void BgOne(int k, Art& art, float t, float a, float dt) {
   switch (k) {
     case 0: BgPsy(art, t, a, dt); break;
     case 1: BgCsp(art, t, a, dt); break;
-    case 2: BgTrip(art, t, a, dt); break;
-    case 3: BgVlm(art, t, a, dt); break;
-    case 4: BgVlm2(art, t, a, dt); break;
+    case 2: BgCst(art, t, a, dt); break;
+    case 3: BgTrip(art, t, a, dt); break;
+    case 4: BgVlm(art, t, a, dt); break;
+    case 5: BgVlm2(art, t, a, dt); break;
     default: BgNeon(art, t, a, dt); break;
   }
 }
@@ -568,9 +636,11 @@ void Background(size_t i, float t, float a, float dt) {
   Art& art = g_art[i];
   if (id == "psy") BgPsy(art, t, a, dt);
   else if (id == "csp") BgCsp(art, t, a, dt);
+  else if (id == "cst") BgCst(art, t, a, dt);
   else if (id == "trip") BgTrip(art, t, a, dt);
   else if (id == "vlm") BgVlm(art, t, a, dt);
   else if (id == "vlm2") BgVlm2(art, t, a, dt);
+  else if (id == "nrev") BgNrev(art, t, a, dt);
   else if (id == "show") BgShow(t, a, dt);
   else if (id == "more") BgMore(t, a);
   else BgNeon(art, t, a, dt);

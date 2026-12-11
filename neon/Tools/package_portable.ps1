@@ -1,5 +1,6 @@
-# Builds the trimmed Release (Tools\trim.py + build_trimmed.bat: only the dashboard functions Neon needs) and
-# assembles a self-contained folder, dist\Neon\: neon.exe + the SDK runtime DLLs + the Visual C++ runtime DLLs +
+# Builds the trimmed Release (Tools\trim.py + Tools\lite.py + build_trimmed.bat: only the dashboard functions Neon
+# needs) and assembles a self-contained folder, dist\Neon\: neon.exe (neon_lite.exe: native Neon - its own D3D and
+# drawing on SDL's GPU API - on our own runtime, NATIVE.md; no SDK DLLs) + the Visual C++ runtime DLLs it imports +
 # README + licences, and game\neon_core.xex made from Private\Neon\dash.xex (a local package for your own use; -NoGameData
 # leaves game\ empty: the public package, where the user drops their dash.xex or zip on the launcher). dist\ is
 # git-ignored - never commit it. A dash.xex left in game\ by older packages is removed. Matching symbols go to dist\symbols\ (not part of the folder).
@@ -18,12 +19,11 @@ $repo = Split-Path -Parent $PSScriptRoot
 $project = $repo
 $buildDir = Join-Path $project "out\build\trimmed"
 $sdk = Join-Path $repo "third_party\rexglue-sdk\win-amd64"
-$sdkPdbs = Join-Path $repo "third_party\rexglue-sdk-pdb"
 $thirdparty = Join-Path $repo "third_party\sdk-licenses"
 $dist = Join-Path $repo "dist\Neon"
 $symbols = Join-Path $repo "dist\symbols"
 $vsRoot = "C:\Program Files\Microsoft Visual Studio\18\Community"
-if (-not (Test-Path (Join-Path $sdk "bin\rexgpu-xenos.dll"))) { throw "SDK not found at $sdk - see CLAUDE.md" }
+if (-not (Test-Path (Join-Path $sdk "lib\fmt.lib"))) { throw "SDK not found at $sdk - see CLAUDE.md" }
 
 if (-not $SkipBuild) {
     # rexglue\build.bat configures (line-table debug info + PDB) and builds the release preset.
@@ -39,6 +39,8 @@ if (-not $SkipBuild) {
     $traces = Get-ChildItem (Join-Path $project "Tools\trim_traces\*.txt") | ForEach-Object { $_.FullName }
     python -I (Join-Path $project "Tools\trim.py") $dashForTrim @traces | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "trim.py failed" }
+    python -I (Join-Path $project "Tools\lite.py") | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw "lite.py failed" }
     cmd /c "`"$(Join-Path $project 'build_trimmed.bat')`" >> `"$log`" 2>&1"
     if (Select-String -Path $log -Pattern "FAILED|error:" -CaseSensitive -Quiet) {
         Get-Content $log | Select-String -Pattern "FAILED|error:" -CaseSensitive | Select-Object -First 20
@@ -53,14 +55,15 @@ $crt = Get-ChildItem (Join-Path $vsRoot "VC\Redist\MSVC") -Directory |
     ForEach-Object { Get-ChildItem (Join-Path $_.FullName "x64") -Directory -Filter "Microsoft.VC*.CRT" } |
     Select-Object -First 1
 if (-not $crt) { throw "Visual C++ redistributable folder not found under $vsRoot\VC\Redist\MSVC" }
-$crtFiles = "msvcp140.dll", "msvcp140_atomic_wait.dll", "vcruntime140.dll", "vcruntime140_1.dll"
+$crtFiles = "msvcp140.dll", "vcruntime140.dll"   # (what neon.exe imports: llvm-objdump -p)
 
 # Fresh files, but keep game\, userdata\ and logs\ if they are already there.
 New-Item -ItemType Directory -Force $dist | Out-Null
 Get-ChildItem $dist -File | Remove-Item -Force
 New-Item -ItemType Directory -Force (Join-Path $dist "game"), (Join-Path $dist "licenses") | Out-Null
 # The SDK DLLs come straight from the SDK install: the build folder only re-copies them when neon.exe relinks.
-Copy-Item (Join-Path $buildDir "neon.exe"), (Join-Path $sdk "bin\rexruntime.dll"), (Join-Path $sdk "bin\rexgpu-xenos.dll") $dist
+# neon.exe = the native build (the emulated one, out\build\trimmed\neon.exe, stays for tests: Tools\same_*.ps1).
+Copy-Item (Join-Path $buildDir "neon_lite.exe") (Join-Path $dist "neon.exe")
 foreach ($f in $crtFiles) { Copy-Item (Join-Path $crt.FullName $f) $dist }
 Copy-Item (Join-Path $project "README-portable.txt") (Join-Path $dist "README.txt")
 
@@ -68,31 +71,17 @@ Copy-Item (Join-Path $project "README-portable.txt") (Join-Path $dist "README.tx
 # Keep this list in step with rexglue\licenses\THIRD-PARTY-NOTICES.txt.
 Get-ChildItem (Join-Path $dist "licenses") -File | Remove-Item -Force
 Copy-Item (Join-Path $project "licenses\*") (Join-Path $dist "licenses")
+Copy-Item (Join-Path $repo "..\third_party\SDL\LICENSE.txt") (Join-Path $dist "licenses\SDL3-LICENSE.txt")
 Copy-Item (Join-Path $repo "third_party\miniaudio\LICENSE") (Join-Path $dist "licenses\miniaudio-LICENSE.txt")
 # stb_image's licence is the block at the end of stb_image.h.
 $stb = Get-Content (Join-Path $repo "third_party\stb\stb_image.h")
 $licenceStart = ($stb | Select-String -Pattern "^This software is available under 2 licenses" | Select-Object -First 1).LineNumber
 if (-not $licenceStart) { throw "stb_image.h licence block not found" }
 $stb[($licenceStart - 1)..($stb.Count - 1)] | Set-Content -Encoding utf8 (Join-Path $dist "licenses\stb-LICENSE.txt")
+# (neon.exe links the collection's SDL and the SDK's fmt.lib; simde comes in through the SDK's PPC headers)
 $licenseFiles = [ordered]@{
-    "sdl3\LICENSE.txt"                    = "SDL3-LICENSE.txt"
-    "FFmpeg\COPYING.LGPLv2.1"             = "LGPL-2.1.txt"
-    "FFmpeg\LICENSE.md"                   = "FFmpeg-LICENSE.md"
-    "libmspack\libmspack\COPYING.LIB"     = "libmspack-COPYING.LIB.txt"
-    "glslang\LICENSE.txt"                 = "glslang-LICENSE.txt"
-    "vulkan-headers\LICENSE.md"           = "Vulkan-Headers-LICENSE.md"
-    "vulkan-headers\LICENSES\MIT.txt"     = "Vulkan-Headers-MIT.txt"
-    "spirv-headers\LICENSE"               = "SPIRV-Headers-LICENSE.txt"
-    "vulkan-memory-allocator\LICENSE.txt" = "VulkanMemoryAllocator-LICENSE.txt"
-    "imgui\LICENSE.txt"                   = "imgui-LICENSE.txt"
     "fmt\LICENSE"                         = "fmt-LICENSE.txt"
-    "spdlog\LICENSE"                      = "spdlog-LICENSE.txt"
-    "tomlplusplus\LICENSE"                = "tomlplusplus-LICENSE.txt"
     "simde\COPYING"                       = "simde-LICENSE.txt"
-    "xxHash\LICENSE"                      = "xxHash-LICENSE.txt"
-    "utfcpp\LICENSE"                      = "utfcpp-LICENSE.txt"
-    "o1heap\LICENSE"                      = "o1heap-LICENSE.txt"
-    "aes_128\LICENSE"                     = "aes_128-LICENSE.txt"
 }
 foreach ($entry in $licenseFiles.GetEnumerator()) {
     $source = Join-Path $thirdparty $entry.Key
@@ -118,8 +107,8 @@ if ($NoGameData) {
 # Symbols for exactly these binaries, to read crash dumps and profiles (llvm-symbolizer --obj=<binary> <address>).
 if (Test-Path $symbols) { Remove-Item $symbols -Recurse -Force }
 New-Item -ItemType Directory -Force $symbols | Out-Null
-Copy-Item (Join-Path $dist "neon.exe"), (Join-Path $buildDir "neon.pdb"), (Join-Path $dist "rexruntime.dll"),
-    (Join-Path $dist "rexgpu-xenos.dll"), (Join-Path $sdkPdbs "rexruntime.pdb"), (Join-Path $sdkPdbs "rexgpu-xenos.pdb") $symbols
+Copy-Item (Join-Path $dist "neon.exe") $symbols
+Copy-Item (Join-Path $buildDir "neon_lite.pdb") (Join-Path $symbols "neon.pdb")
 
 Write-Host "Portable folder: $dist"
 Get-ChildItem $dist | Select-Object Name, Length | Format-Table -AutoSize

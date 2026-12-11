@@ -66,3 +66,109 @@ set(NEON_CPU_LEVEL "x86-64-v3" CACHE STRING "-march level for the recompiled das
 if(TARGET neon_recomp)
     target_compile_options(neon_recomp PRIVATE -march=${NEON_CPU_LEVEL} -ffp-contract=off)
 endif()
+
+# The native Neon (NATIVE.md, step 1): the same recompiled code, without the SDK's GPU plugin, window or UI - an SDL
+# program whose D3D is src/nd3d.cpp and whose drawing is src/nrender.cpp (SDL's GPU API). neon_native.exe while it
+# grows; it becomes neon.exe once it does all the emulated build does.
+if(TARGET neon_recomp)
+    add_executable(neon_native WIN32
+        src/neon_native.cpp
+        src/native_driver.cpp
+        src/nd3d.cpp
+        src/nrender.cpp
+        src/audio.cpp
+        src/miniaudio_impl.cpp
+        src/show_pad.cpp
+        src/neon_core.cpp
+        src/native_ui.cpp
+        src/music_picker.cpp
+        src/trim_trace.cpp   # --neon_trace_calls; in the trimmed build the safety net for left-out functions
+        # the collection's settings menu, the same files as the other programs' (..\src)
+        ../src/menu.cpp
+        ../src/pixfont.cpp
+        ../src/controls.cpp
+        ../src/settings.cpp
+        res/neon.rc
+    )
+    target_include_directories(neon_native PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}
+        ${CMAKE_CURRENT_SOURCE_DIR}/src
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src
+        ${REXGLUE_ENTRYPOINT_INCLUDE_DIR}
+        ${CMAKE_CURRENT_SOURCE_DIR}/third_party/miniaudio
+        ${CMAKE_CURRENT_SOURCE_DIR}/third_party/stb)
+    # The SDK's runtime without its SDL (built without SDL's 2D renderer, which the picture and the menu use): the
+    # collection's own SDL 3.4.16 instead, as built by ..\build.bat (static).
+    add_library(neon_rex_runtime INTERFACE)
+    target_include_directories(neon_rex_runtime INTERFACE $<TARGET_PROPERTY:rex::runtime,INTERFACE_INCLUDE_DIRECTORIES>)
+    target_compile_definitions(neon_rex_runtime INTERFACE $<TARGET_PROPERTY:rex::runtime,INTERFACE_COMPILE_DEFINITIONS>)
+    target_link_libraries(neon_rex_runtime INTERFACE $<TARGET_LINKER_FILE:rex::runtime> rex::simde fmt::fmt
+                          spdlog::spdlog rex::tomlplusplus dxgi dxguid)
+    set(NEON_SDL_LIB "${CMAKE_CURRENT_SOURCE_DIR}/../build/third_party/SDL/SDL3-static.lib")
+    if(NOT EXISTS "${NEON_SDL_LIB}")
+        message(WARNING "neon_native needs the collection's SDL: run ..\\build.bat first (${NEON_SDL_LIB})")
+    endif()
+    target_include_directories(neon_native BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/SDL/include)
+    target_link_libraries(neon_native PRIVATE neon_recomp neon_rex_runtime "${NEON_SDL_LIB}" bcrypt ole32 dwmapi
+                          setupapi winmm imm32 version oleaut32 uuid cfgmgr32 advapi32 shell32 user32 gdi32)
+    target_compile_definitions(neon_native PRIVATE NEON_VERSION="${PROJECT_VERSION}")
+    if(NEON_TRIMMED)
+        target_compile_definitions(neon_native PRIVATE NEON_TRIMMED=1)
+    endif()
+    rexglue_apply_target_settings(neon_native)
+endif()
+
+# neon_lite (NATIVE.md, step 2): native Neon on our own runtime (src/lite_runtime.cpp) - no rexruntime.dll. The
+# recompiled functions it reaches from its own main (generated/lite, Tools/lite.py), compiled as neon_recomp is; the
+# SDK's headers only for PPCContext and the PPC intrinsics (header-only); src/lite/rex/ shadows the SDK's cvar /
+# logging / hook headers. Built with the trimmed build (it loads neon_core.xex).
+if(NEON_TRIMMED AND TARGET neon_native AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/generated/lite/sources.cmake")
+    include(generated/lite/sources.cmake)
+    add_library(neon_lite_sdk INTERFACE)
+    target_include_directories(neon_lite_sdk INTERFACE
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/lite   # (first: our rex/cvar.h, rex/logging.h, rex/hook.h)
+        $<TARGET_PROPERTY:rex::runtime,INTERFACE_INCLUDE_DIRECTORIES>)
+    target_compile_definitions(neon_lite_sdk INTERFACE $<TARGET_PROPERTY:rex::runtime,INTERFACE_COMPILE_DEFINITIONS>)
+    target_link_libraries(neon_lite_sdk INTERFACE rex::simde fmt::fmt)
+
+    add_library(neon_lite_recomp OBJECT ${LITE_SOURCES})
+    target_include_directories(neon_lite_recomp BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/lite)
+    target_include_directories(neon_lite_recomp PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/src
+                               ${CMAKE_CURRENT_SOURCE_DIR}/generated/lite)
+    target_link_libraries(neon_lite_recomp PRIVATE neon_lite_sdk)
+    rexglue_apply_target_settings(neon_lite_recomp)
+    rexglue_apply_recomp_settings(neon_lite_recomp "${CMAKE_CURRENT_SOURCE_DIR}/generated/lite/neon_pch.h")
+    target_compile_options(neon_lite_recomp PRIVATE -march=${NEON_CPU_LEVEL} -ffp-contract=off)
+
+    add_executable(neon_lite WIN32
+        src/neon_native.cpp
+        src/native_driver.cpp
+        src/nd3d.cpp
+        src/nrender.cpp
+        src/audio.cpp
+        src/miniaudio_impl.cpp
+        src/show_pad.cpp
+        src/neon_core.cpp
+        src/native_ui.cpp
+        src/music_picker.cpp
+        src/lite_runtime.cpp
+        ../src/menu.cpp
+        ../src/pixfont.cpp
+        ../src/controls.cpp
+        ../src/settings.cpp
+        res/neon.rc
+    )
+    target_include_directories(neon_lite BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/lite
+                               ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/SDL/include)
+    target_include_directories(neon_lite PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}
+        ${CMAKE_CURRENT_SOURCE_DIR}/src
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src
+        ${CMAKE_CURRENT_SOURCE_DIR}/generated/lite
+        ${CMAKE_CURRENT_SOURCE_DIR}/third_party/miniaudio
+        ${CMAKE_CURRENT_SOURCE_DIR}/third_party/stb)
+    target_link_libraries(neon_lite PRIVATE neon_lite_recomp neon_lite_sdk "${NEON_SDL_LIB}" bcrypt ole32 dwmapi
+                          setupapi winmm imm32 version oleaut32 uuid cfgmgr32 advapi32 shell32 user32 gdi32)
+    target_compile_definitions(neon_lite PRIVATE NEON_VERSION="${PROJECT_VERSION}" NEON_TRIMMED=1 NEON_LITE=1)
+    rexglue_apply_target_settings(neon_lite)
+endif()

@@ -22,6 +22,7 @@ Art/steam/
 neon/out/
 neon/generated/default/
 neon/generated/trimmed/
+neon/generated/lite/
 *.bin
 *.xex
 # the original project brief (kept locally)

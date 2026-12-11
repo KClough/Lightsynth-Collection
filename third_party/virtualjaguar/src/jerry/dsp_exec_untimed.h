@@ -116,6 +116,8 @@ static DSP_NOINLINE void DSP_UNTIMED_NAME(int32_t cycles)
 #endif
 	/* Probe + reject memo are re-derived from scratch every call, so
 	 * nothing here reaches a savestate and nothing survives a slice. */
+	if (vjHostDspHook)
+		idleSkipActive = 0;   /* (the skip would run past a hooked address) */
 	idleProbeStage = 0;
 	idleMemoCount  = 0;
 	idleMemoNext   = 0;
@@ -178,6 +180,8 @@ static DSP_NOINLINE void DSP_UNTIMED_NAME(int32_t cycles)
 		}
 
 		pcThis = dsp_pc;
+		if (vjHostDspHook && (pcThis == vjHostDspHookPc[0] || pcThis == vjHostDspHookPc[1]))
+			vjHostDspHook(pcThis);
 
 #if DSP_UNTIMED_GDB
 		/* GDB stub (issue #652): checked after the IRQ dispatch and the

@@ -16,6 +16,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -37,6 +38,14 @@ struct Synth {
   // mixer's size / glow.
   std::string pad_arg;
   bool pad_left = false;
+  // Neon Rev (2026-12-06): a synth the show doesn't start itself but asks for - start(config) puts it in place and
+  // asks Steam (returns "" or why not; config = the lines its DLL reads: where its window goes, its stick block) -
+  // then finds its process by name (proc). Started once, as the show begins; it stays running the whole show, off
+  // air between its turns (it changes its scene as it goes off), and is closed with the show; stop() after it ended.
+  bool resident = false;
+  std::wstring proc;
+  std::function<std::string(const std::string& config)> start;
+  std::function<void()> stop;
 };
 
 struct Options {
@@ -53,7 +62,8 @@ bool Init(SDL_Renderer* ren);
 bool Available();
 
 void Begin(const std::vector<Synth>& pool, const Options& o);
-void End();   // all the synths closed
+void End();   // all the synths closed (a resident one: asked to close, put back on a thread)
+void Finish();   // at the launcher's exit: End, then waits until a resident one is closed and put back (~7 s at most)
 bool Running();
 
 // The viewer (a little interaction, things that add to the show without

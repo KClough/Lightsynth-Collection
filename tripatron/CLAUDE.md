@@ -13,6 +13,27 @@ or sent back to the original project. The collection's notes are in ..\CLAUDE.md
   Private\ up the tree - in the repo, Private\Trip-A-Tron), installs it into userdata\tripatron the first time
   (TRIP1.TOS is an installer: run unseen at 8x CPU until TRIP.PRG exists), then runs TRIP.PRG.
   Log: userdata\tripatron.log. Saves go to userdata\ next to the exe; files there replace the disk's.
+- Colourspace ST (1986): --program=YAK.PRG (games.cpp IsColourspace) runs YAK.PRG from its disk image (.msa / .st,
+  or a folder of its files; Private\colour_space_llamasoft.msa in the repo) - no installer, saves in
+  userdata\colourspace_st, window title / menu title "Colourspace ST". Trip-A-Tron's own code (tripatron.cpp: pad,
+  music, overlay, the showcase's clicks, the faster CPU while performing) runs only for Trip-A-Tron (Context::trip);
+  Colourspace ST runs at the ST's speed. PLAN.md "Next: Colourspace ST".
+- Colourspace ST's pad: src/cspace.cpp (left stick = the mouse as Trip-A-Tron's stick, RT / R3 lock = left button,
+  LB / RB preset F1-F10 / 1-0, d-pad up / down symmetry Z-N, left / right shape A-K, A surprise (preset, then its
+  symmetry / shape 25 / 30 frames later; never preset 20, the title), B Q, X W, Y keypad palettes, LT [, Start
+  music mode, L3 ;, right stick the light's place) - our own counters, not read from its RAM. Music (cst_music,
+  default full): motion.h steers the light with mouse movement (it paints only as the mouse moves; its position,
+  read back: text + $1068 / $106A), PLAN.md step 4; on the conductor since 2026-12-11: the button on the section's
+  rhythm (lifted during hops), at sections one or two of preset / palette / shape / symmetry / extra W / pattern
+  mode L E R / pixel size Backspace (never the last kinds), a drop or new mood a surprise, the starfield through a
+  breakdown. Presets 2, 11, 17 put a picture in front (tiles, dome, cockpit): picked half as often, and the next
+  section always moves on from one. Its Initmous asks for mouse thresholds 0 / 101: y moved only
+  along with x - SetMouseThreshold(1, 1) each frame. --showcase: the title away and a random preset at frame 40. Hint line at the top (cspace::Hint), log "colourspace: ...". Menu page (settings_menu.cpp, title
+  "Colourspace ST"): coral red 255 85 95, CONTROLS (cspkeys) + KEYBOARD (cspboard, SPACE.TXT), no SOUND. Savestates
+  under its own id (Context::state_id = the game's id).
+- Colourspace ST's flashes: its strobes turn colour 0 white (T 10 a second, Q once) -> the calm background is always
+  on for it, and the picture shown goes through src/flash_guard.cpp (a copy of the collection's; keep alike).
+  CST_RAW_STROBE=1 = the guard alone (tests). --lumalog=<file> (any program) for ..\tools\flash_check.py.
 - Options: --window --window-size=WxH --userdata= --aspect=pal|square (default pal: PAL pixel aspect 0.92, picture
   320x217 in square units) --refresh=desktop --showcase (the Lightshow: no input, clicks through the title, music
   full) --from-launcher=lightsynth --program=TRIP.PRG --music=<wav> --trip-music=N --show-pad=<name>.
@@ -92,44 +113,70 @@ colours (the cycling) untouched.
 - src/music.cpp: the collection's analysis (Neon's: miniaudio WASAPI loopback, 2048 FFT, 20 log bands against
   their own falling peaks, 0.12 s release) + bass / mid / treble, level / bass_level, onsets (low-band rise vs its
   recent mean + 1.6 sd, >= 0.25 s apart). trip_music 0 off / 1 pulse / 2 full (Start / F12 cycle; saved).
-- src/motion.cpp/.h = a copy of the collection's src\motion.* (keep identical): gestures (orbit / figure eight /
-  spiral / star / zigzag / roam) around the player's centre, size and speed from the music's fullness, strikes
-  (fast straight lines, button held) on isolated or accented beats; beat holds shorter in sparse percussive music.
-  Gesture state isn't in savestates (they start afresh after a load). Log: "music: gesture X", "music: strike".
-- Pulse mode: beats hold the button 12-22 frames, the right stick still overrides. Full mode adds palettes every 16
-  beats and runs our own KML scenes (below); none for 15 s after the player chooses something.
+- src/motion.cpp/.h = a copy of the collection's src\motion.* (keep identical; ..\CLAUDE.md "Music motion"): the
+  conductor (moods, sections, a beat clock, the section's paint rhythm), 13 gestures around the player's centre,
+  strikes. Not in savestates (they start afresh after a load). A new show each run: the seeds come from the clock
+  (TRIP_SEED=n: the same one, for tests; also Colourspace ST's). Log: "music: <mood> (<why>) at t s: N beats,
+  rhythm R ...", "music: gesture X", "music: strike".
+- Pulse mode: the button follows the section's rhythm (held: beats hold it 12-22 frames); a hop lifts it while the
+  light jumps; the right stick still overrides. Full mode: our own KML composer (below), and at each section one
+  or two of palette / pattern effect / symmetry (never what was used lately; palettes wait until our programs have
+  started - a palette key during PARALLEL starts froze its colour-0 flash list as a yellow background, below; palettes 4 / 5
+  (background flashes) only in peaks and drops, 6 never); a peak flicks the symmetry on its bars. Nothing for 15 s
+  after the player chooses something.
 
 ## Our own KML (music full mode)
-Scenes of lasers (SillyScope), starfields and plot stages, written in Trip-A-Tron's KML:
+A composer of layers (lasers, line art, starfields, the patterns, plot stages) in Trip-A-Tron's KML:
 - tools\kml.py <ram dump> names | dis <bank.KML|ram>: the 114 commands (+ argc) and 53 system variables (GA..GZ =
   24..49; also undocumented ROZ, AN1, AN2, SFX_SIZE, SFY_SIZE, SECONDARY, FULL_WHAMMY), and a disassembler. Variable
   addresses: a long each at $3F4BA (GA $3F58E ... GZ $3F5C0; CX / CY $1146C / E follow the pointer a frame behind).
 - Bank ($3C4DC, = a .KML file, 8916 bytes): programs ($FFFF-ended words) from +0; +$1F40 129 longs = each program's
   start (RAM: absolute; file: offsets) + the end of the last; +$2156 the keys (word per scancode). The interpreter
-  goes through the pointer table, so ours sit at the top of the free space (+$181C, 905 words; DEMO1 ends at $82C,
-  DEMO2 at $1630) with slots 101..117 pointing there; the demos' programs are untouched.
+  goes through the pointer table, so ours can live anywhere: in 12 KB the machine holds back under the screen
+  (Machine::Reserve(trip::kKmlReserve) before Load: _memtop, Malloc and program placement stop below it; $F5000
+  .. $F7FFF), slots 101.. pointing there; the demos' programs are untouched. (Until 2026-12-11 ours went into the
+  bank's free space - ~1100 words with DEMO2 loaded; now ~1800 words.)
 - src/kml.cpp/.h: the compiler (command names read from TRIP.PRG in RAM: "COMMAND arg, arg" lines, #name programs,
   @name = a program's number, ]binary); src/music_kml.h: our programs (boot, conductor, nop, scope / stars off,
   laser_sym, plot_fx (CUBE 1,1,1 + FXENABLE GV + CLS), stars_reset (Jeff's #6), stars_warp / vortex / rings /
-  horizon, laser_lissa / poly / bloom, colour_flow (ROTATE_PALETTE 1..15)).
+  horizon / drift / burst, laser_lissa / poly / bloom, laser_any, laser_echo, qix + qix_draw, fan + fan_draw,
+  clear, colour_flow (ROTATE_PALETTE 1..15)). A-Z are per channel and shared with ROUTINEs (qix / fan use that).
 - Started by borrowing Q: its key entry points at boot for 8 frames while Q is tapped (Trip ignores $5F, a scancode
   no key sends). boot = PARALLEL 8, conductor; the conductor (channel 8) starts GZ on channel GY and counts GX each
   frame; tripatron.cpp KeepKml writes one queued request a frame and reboots when GX stops (a bank loaded by F10 /
   MACRO_LOAD stops every channel and wipes ours: put back, booted, the scene restarted).
 - Every frame: GB bass, GD mids, GE treble, GF fullness, GL level (0..100), GK kick (beat strength x 100, x0.85 a
-  frame), GJ beat count, GI striking; scene parameters GM / GN (sweeps), GW (laser symmetry), GV (FXENABLE).
-  Avoided: GA, GS (the demos'). Channels 2 laser, 3 stars, 4 colour, 5 2nd laser, 6 laser symmetry, 7 plot stages,
-  8 conductor.
-- Scenes (kScenes, weighted by the fullness band + percussiveness): PATTERNS, PATTERNS + LASER / BLOOM, PATTERN
-  CUBE, LASERS, LASER STAR, HORIZON, VORTEX, WARP + LASER, BEAT RINGS, BEAT RINGS + LASER STAR, VORTEX + BLOOM. A new
-  one at a phrase (32 beats + 16 s), when the fullness band changes for 3 s (> 8 s in), or after 45 s; laser
-  symmetry on strong beats (>= 8 s apart); pattern effects / symmetries only in pattern scenes; the light paints
-  only in pattern scenes (starfields + patterns overrun the ST, says the manual); layers off in silence. Without
-  our KML (no room, can't compile) the plain full mode runs.
-- Tests: TRIP_SCENE=n (always scene n), TRIP_KML_LOG=1 ("music kml: channel c <- PROGRAM"), log "music: scene X
-  (why) at t s".
-- Ideas: more scenes (ELLIPSE / ALINE beat bursts, SPIN, the resize windows, Jeff's other demo starfields made
-  musical); avoid sparse presets / bright palette backgrounds in loud music.
+  frame), GJ beat count, GI striking; the composer's: GM / GN sweeps (laser_any: morphed every frame; qix: its
+  speeds), GO the Y phase offset, GP / GQ the laser's X / Y system waves, GR lines 1 / dots 0, GT trail, GU size,
+  GH spin (phase steps a frame), GC colour speed, GW laser symmetry, GV FXENABLE. Avoided: GA, GS (the demos').
+  Channels 2 line layer, 3 stars, 4 colour, 5 2nd trace, 6 laser symmetry, 7 plot stages / clear, 8 conductor.
+- The composer (tripatron.cpp Compose / Animate, 2026-12-11; was 12 fixed scenes): a recipe per conductor section
+  = a line layer (LASER: any two of the eight system waves, lines or dots, its figure from a family - polygons,
+  Lissajous ratios, spirograph - moving to a new shape every 1-4 bars, eased, spinning with the mids and flipping on
+  strong downbeats; MYSTIFY: a ribbon between two Lissajous points, 8 lines kept, four-way, ALINE; FAN: a radar
+  fan from the light, four-way, moving with it every 8 steps), a second trace (DOTS = laser_bloom, ECHO = the
+  laser turned on its side), a starfield (WARP, VORTEX, BEAT RINGS, HORIZON, BURSTS from the light on each beat,
+  DRIFT), the patterns on / off and the plot stages (pre-symmetry, cube, shear, resize, cube + pre-symmetry).
+  Weights by mood (motion::Recent memories: never what was used lately); patterns only with no starfield or DRIFT
+  (they overrun the ST together); energetic moods get a figure (line layer or patterns) and two layers at least;
+  calm / breakdown at most two. A drop, a new mood, a breakdown, the start (and every 4th recipe) compose afresh,
+  other sections evolve the last (one or two layers changed, always something). Size / colour speed follow the
+  intensity. Without our KML (can't compile, no memory held back) the plain full mode runs. Layers off in silence.
+- Guest spots (2026-12-11): Jeff's own lasers and starfields from DEMO2.KML (the user's disk: main.cpp hands the
+  file to trip::SetGuestBank before the machine starts). BuildGuests keeps programs that start a starfield or set
+  up a SillyScope laser, call at most #6 (his starfield reset), and have none of MACRO_LOAD / PARALLEL / STROBE /
+  KILLALL / JUMP_TO / PICTURE / PALETTE / sequencer commands: 16 starfields, 9 lasers + #6, copied after ours into
+  bank slots 72..100 (0-based 71..99; free in DEMO1 (1..70) and DEMO2 (1..66), checked at each inject: an empty
+  program there, else no guests), ROUTINE 6 renumbered. 25% of the recipes composed afresh (not drops or
+  breakdowns) are a guest spot: his laser (with our patterns in lively music), his starfield, or both, never one
+  used lately; the next section composes afresh. Log "JEFF'S LASER #n" / "JEFF'S STARFIELD #n" (DEMO2's numbers).
+- Palette flashes: a keypad palette's colour-0 flash list (up to ~3 s; 6 never ends) freezes where it is if one of
+  our PARALLEL starts comes meanwhile (a coloured background that stays) - a key's own program doesn't do it. Our
+  starts wait 3 s (music time) after any keypad palette key (TapKey notes it; KeepKml holds the queue).
+- Tests: TRIP_RECIPE=line,second,stars,paint,fx,xw,yw,dots,family (always that recipe; enums in tripatron.cpp),
+  TRIP_GUESTS=<0..1> (the guest chance), TRIP_KML_LOG=1 ("music kml: channel c <- PROGRAM"), log "music:
+  recipe|evolved <mood> (<why>) at t s: <layers>". --palette-log=a:b shows a frozen colour 0.
+- Ideas: ELLIPSE bursts; SPIN; the resize windows; KMLDEMO / FOR1024K's programs (they PARALLEL a lot).
 
 ## Savestates (src/savestate.h/.cpp)
 - userdata\states\<id>\slot1..4.state: header LLST, format 2, game id + program, time; then PackBits of the picture,

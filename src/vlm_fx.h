@@ -19,7 +19,7 @@ struct Choice {
   int effect = 1;  // 1-9
 };
 
-// What VLM shows now (its own variables).
+// The emulated VLM (vlmcheck.exe only): what it shows now (its own variables).
 Choice Current();
 // Asks VLM to load this one; false while VLM is still busy with an earlier choice (try again next frame).
 bool Select(Choice c);

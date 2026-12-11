@@ -62,7 +62,7 @@ bool Machine::Load(const disk::Program& program, std::map<std::string, disk::Byt
   files_ = std::move(files);
   save_dir_ = save_dir;
   uint32_t text_end = kTextBase + uint32_t(program.text.size());
-  if (text_end + program.bss_size > Screen()) return *error = "program too large", false;
+  if (text_end + program.bss_size > MemTop()) return *error = "program too large", false;
 
   // ROM: the stubs.
   auto rom16 = [&](uint32_t off, std::initializer_list<uint16_t> words) {
@@ -154,7 +154,7 @@ bool Machine::Load(const disk::Program& program, std::map<std::string, disk::Byt
   Put32(m + 0x118, kRomBase + kRomAcia);   // MFP vector base $40 + channel 6
   Put32(m + 0x42E, ram_size_);              // phystop
   Put32(m + 0x432, 0x10000);               // _membot
-  Put32(m + 0x436, Screen());                // _memtop
+  Put32(m + 0x436, MemTop());                // _memtop
   Put32(m + 0x44E, Screen());               // _v_bas_ad
   for (int i = 0; i < 9; ++i) Put32(m + kKbdvbase + i * 4, kRomBase + kRomRts);
   Put32(m + kKbdvbase + 0x20, kRomBase + kRomIkbdDefault);
@@ -165,8 +165,8 @@ bool Machine::Load(const disk::Program& program, std::map<std::string, disk::Byt
     if (r + 4 > program.text.size()) return *error = "bad relocation", false;
   parents_.clear();
   mallocs_.clear();
-  malloc_top_ = Screen();
-  PlaceProgram(kBasepage, Screen(), program, 0, 0);
+  malloc_top_ = MemTop();
+  PlaceProgram(kBasepage, MemTop(), program, 0, 0);
 
   // Hardware as TOS leaves it.
   mfp_[VR] = 0x48;  // vector base $40, software end-of-interrupt
@@ -1189,7 +1189,7 @@ bool Machine::Gemdos(uint32_t args, uint32_t* d0) {
       auto it = mallocs_.find(a);
       if (it == mallocs_.end()) return *d0 = uint32_t(-40), true;
       mallocs_.erase(it);
-      malloc_top_ = mallocs_.empty() ? Screen() : mallocs_.begin()->first;
+      malloc_top_ = mallocs_.empty() ? MemTop() : mallocs_.begin()->first;
       *d0 = 0;
       return true;
     }

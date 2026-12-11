@@ -26,6 +26,7 @@
 #define NOMINMAX
 #include <windows.h>
 #include <tlhelp32.h>
+#include <shellapi.h>
 
 #include <algorithm>
 #include <atomic>
@@ -69,6 +70,11 @@ const char kDefaults[] =
     "# neon.exe here.\n"
     "trip_exe =\n"
     "neon_exe =\n"
+    "\n"
+    "# Neon Rev: our d3d9.dll (empty = Neon Rev\\ next to the launcher, then neonrev\\build) and Gridrunner\n"
+    "# Revolution's folder (empty = found in Steam's libraries).\n"
+    "neonrev_dll =\n"
+    "grrev_dir =\n"
     "\n"
     "# The Lightshow: seconds each light synth stays on air (then the music chooses the moment to change); 1 = its\n"
     "# name shown when it comes on.\n"
@@ -115,12 +121,26 @@ const std::vector<Prog>& Progs() {
         "with much more to play: two dozen lightforms, explosion mode, trails up to 64 steps long, a choice of "
         "screen modes from chunky to fine, a strobe, and presets on the keys. It starts in its own demo until you "
         "touch the stick.",
-        "A version for the Atari ST followed in 1987, and Trip-A-Tron after that.",
+        "Colourspace ST followed on the Atari ST in 1986, and Trip-A-Tron after that.",
         "Here: the original disk on an emulated Atari 800 (Atari800, Altirra's OS). As with Psychedelia, the music "
         "can play it or you can: the right stick pushes pulse, slow-motion, rush and shrink, the d-pad steps "
         "symmetry and lightform, A strobes while held, Y changes the screen mode.",
         "Source: mwenge's commented disassembly (github.com/mwenge/psychedelia)."},
        "colourspace.exe", nullptr, {}, "--from-launcher", "Colourspace"},
+      {"cst", "COLOURSPACE ST", "1986 - ATARI ST", "JEFF MINTER - LLAMASOFT",
+       "JEFF'S FIRST ST PROGRAM: THE DIRECT ANCESTOR OF TRIP-A-TRON",
+       {"Colourspace on the Atari ST, and Jeff's first program for it - his first 68000 code, 'in those days there "
+        "were no guru-books to help you figure it all out'. The mouse moves the light and the left button paints; "
+        "six symmetries, eight pattern shapes, nine palettes, a starfield, strobes, and twenty presets, some with "
+        "NeoChrome pictures as foregrounds and backdrops.",
+        "It was one of the first ST products in 1986, and in 1991 Llamasoft released it as shareware as 'an "
+        "excellent advertisement for Trip-A-Tron' - a lightsynth being hard to describe to anyone who has never "
+        "seen one. Its readme is the manual here (Y).",
+        "Here: the shareware disk on our own ST machine, Trip-A-Tron's. The music the PC plays can move the light "
+        "and choose presets, palettes and symmetries; the left stick moves it yourself, RT paints, LB / RB the "
+        "presets, the d-pad symmetry and shape, A a surprise. Its strobes are softened to a glow."},
+       "tripatron.exe", "trip_exe", {"..\\tripatron\\build\\tripatron.exe"},
+       "--program=YAK.PRG --from-launcher=lightsynth", "Trip-A-Tron"},
       {"trip", "TRIP-A-TRON", "1988 - ATARI ST", "JEFF MINTER - LLAMASOFT",
        "A LIGHT SYNTH WITH ITS OWN LANGUAGE: KML",
        {"Jeff's big light synth for the Atari ST: two disks and a 145-page manual in an A5 binder. Presets and demos "
@@ -139,9 +159,9 @@ const std::vector<Prog>& Progs() {
         "- nine banks of nine on the pad's keypad - reacting to the bass, the beats and the spectrum. A hidden "
         "tenth bank and an edit mode for making your own effects were left in for those who found them.",
         "It was the first light synth that listened by itself. A VLM-2 followed in 2000, inside Nuon DVD players.",
-        "Here: the VLM core taken from the Jaguar CD's boot ROM and run on an emulated Jaguar without the CD "
-        "player, its DSP fed the music the PC is playing in place of the CD drive. D-pad: effect and bank, Y "
-        "random, Start automatic changes, A B C the envelope triggers; the keypad works as on the Jaguar.",
+        "Here: the VLM rebuilt natively - every frame the same as the Jaguar's, checked against an emulated "
+        "Jaguar - listening to the music the PC is playing in place of the CD drive, and as wide as your screen. "
+        "D-pad: effect and bank, left stick steers the effect, Y random, Start automatic changes.",
         "Source: mwenge's reconstructed source (github.com/mwenge/vlm)."},
        "vlm.exe", nullptr, {}, "--from-launcher", "Virtual Light Machine"},
       {"vlm2", "VLM-2", "2000 - NUON DVD PLAYERS", "JEFF MINTER - VM LABS",
@@ -168,6 +188,17 @@ const std::vector<Prog>& Progs() {
         "second. D-pad: preset and bank; Back: the readout; Esc twice quits."},
        "neon.exe", "neon_exe", {"..\\neon\\dist\\Neon\\neon.exe"}, "--neon_from_launcher=true",
        "Neon"},
+      {"nrev", "NEON REV", "2010 - GRIDRUNNER REVOLUTION", "JEFF MINTER - LLAMASOFT",
+       "NEON'S PC ENGINE: GRIDRUNNER REVOLUTION'S 113 SCENES, ALONE",
+       {"Gridrunner Revolution, Llamasoft's 2010 shooter for the PC, runs on Neon - the Xbox 360 dashboard's light "
+        "synth, grown into a game engine - and carries 113 Neon scenes of its own: layered feedback, ribbons, "
+        "tunnels and plasma, made for the PC five years after the dashboard.",
+        "Here: those scenes alone, without the game, following whatever the PC plays. Neon Rev runs inside your "
+        "own copy of Gridrunner Revolution (Steam): the launcher puts one small file of ours (d3d9.dll) beside the "
+        "game while it runs and takes it away again afterwards. Nothing of the game is changed or shipped.",
+        "RB / LB or the d-pad: scene (up / down: ten at a time); Y: a random one; left stick: turn the 3D shapes and tubes; right stick: fly in / out and turn; the triggers: stretch; Back: the settings "
+        "(scenes on a timer, how strongly the music plays it)."},
+       "d3d9.dll", "neonrev_dll", {"..\\neonrev\\build\\d3d9.dll"}, "", "Neon Rev"},
       {"show", "LIGHTSHOW", "ALL OF THEM - MIXED LIVE", "DIRECTED BY THE MUSIC",
        "THE LIGHT SYNTHS MIXED LIKE LIVE TELEVISION, THE MUSIC CHOOSING THE CUTS",
        {"Forty years of Jeff Minter's light synths on one screen. The Lightshow runs them behind the scenes, each "
@@ -186,6 +217,9 @@ const std::vector<Prog>& Progs() {
 
 // Not a program: LIGHTSHOW mixes the others, ALSO BY LLAMASOFT is a list of links.
 bool IsSynth(const std::string& id) { return id != "show" && id != "more"; }
+// In the Lightshow: all of them (Neon Rev since 2026-12-06: Steam starts it once, as the show begins - lsshow
+// Synth::resident).
+bool InShow(const std::string& id) { return IsSynth(id); }
 
 // ALSO BY LLAMASOFT (the Tempest Collection's MORE LLAMASOFT list): Jeff's games on Steam (by year), then the free
 // ones on GitHub - our other collections and Frogacuda's OpenMinotaur. Pictures: Art\panels\more_<key>.png
@@ -294,10 +328,93 @@ bool SteamThere() {
 
 struct Game {
   const Prog* prog;
-  fs::path exe;                    // the program found (empty: not found)
+  fs::path exe;                    // the program found (empty: not found); Neon Rev: the game's exe
   std::string status;              // why it can't start (empty = ready)
   std::vector<std::string> help;   // what to do
+  fs::path dll;                    // Neon Rev: our d3d9.dll
 };
+
+// ---- Neon Rev: Gridrunner Revolution (Steam 27810), the user's own; neonrev\ (its d3d9.dll) and its
+// start_neonrev.bat do the same as here ----
+constexpr const char* kRevApp = "27810";
+constexpr const wchar_t* kRevExe = L"GridRunnerRev_PC.exe";
+
+// The game's folder: the setting grrev_dir, else every Steam library (libraryfolders.vdf's "path"s) that has its
+// appmanifest - steamapps\common\<installdir>. Empty if not installed.
+fs::path FindRevolution() {
+  std::error_code ec;
+  const std::string set = settings::Str("grrev_dir", "");
+  if (!set.empty()) return fs::exists(fs::path(set) / kRevExe, ec) ? fs::path(set) : fs::path();
+  auto quoted = [](const std::string& line, size_t from) {   // the next "..." on the line, \\ unescaped
+    const size_t a = line.find('"', from);
+    const size_t b = a == std::string::npos ? a : line.find('"', a + 1);
+    if (b == std::string::npos) return std::string();
+    std::string v = line.substr(a + 1, b - a - 1), out;
+    for (size_t k = 0; k < v.size(); ++k) {
+      if (v[k] == '\\' && k + 1 < v.size() && v[k + 1] == '\\') ++k;
+      out += v[k];
+    }
+    return out;
+  };
+  for (const fs::path& root : SteamRoots()) {
+    std::vector<fs::path> libs = {root};
+    std::ifstream vdf(root / "steamapps" / "libraryfolders.vdf");
+    for (std::string line; std::getline(vdf, line);) {
+      const size_t k = line.find("\"path\"");
+      if (k != std::string::npos) libs.push_back(HostPath(quoted(line, k + 6)));
+    }
+    for (const fs::path& lib : libs) {
+      std::ifstream acf(lib / "steamapps" / (std::string("appmanifest_") + kRevApp + ".acf"));
+      if (!acf) continue;
+      std::string installdir = "GridRunner Revolution";
+      for (std::string line; std::getline(acf, line);) {
+        const size_t k = line.find("\"installdir\"");
+        if (k != std::string::npos) installdir = quoted(line, k + 12);
+      }
+      const fs::path dir = lib / "steamapps" / "common" / installdir;
+      if (fs::exists(dir / kRevExe, ec)) return dir;
+    }
+  }
+  return {};
+}
+
+// The swap (as start_neonrev.bat): the game folder's own d3d9.dll (the Gridrunner Collection's helper, or none) kept
+// as d3d9.dll.before-neonrev (none: d3d9.dll.before-neonrev-none), ours put there; neonrev_launcher.txt = our pid
+// (Neon Rev's menu then says "Return to launcher"). NeonRevRestore puts it all back - after the game, and at the
+// launcher's start if a run was cut short (the game not running).
+std::string NeonRevInstall(const fs::path& dir, const fs::path& dll) {
+  std::error_code ec;
+  const fs::path live = dir / "d3d9.dll", kept = dir / "d3d9.dll.before-neonrev", none = dir / "d3d9.dll.before-neonrev-none";
+  if (!fs::exists(kept, ec) && !fs::exists(none, ec)) {   // (an earlier run that didn't finish kept it already)
+    if (fs::exists(live, ec)) fs::copy_file(live, kept, fs::copy_options::overwrite_existing, ec);
+    else std::ofstream(none).put('\n');
+    if (ec) return "could not write to the game's folder (" + ec.message() + ")";
+  }
+  fs::copy_file(dll, live, fs::copy_options::overwrite_existing, ec);
+  if (ec) return "could not put d3d9.dll in the game's folder (" + ec.message() + ")";
+  std::ofstream(dir / "neonrev_launcher.txt") << GetCurrentProcessId() << "\n";
+  return {};
+}
+void NeonRevRestore(const fs::path& dir) {
+  std::error_code ec;
+  const fs::path live = dir / "d3d9.dll", kept = dir / "d3d9.dll.before-neonrev", none = dir / "d3d9.dll.before-neonrev-none";
+  if (fs::exists(kept, ec)) {
+    fs::copy_file(kept, live, fs::copy_options::overwrite_existing, ec);
+    if (!ec) fs::remove(kept, ec);
+  } else if (fs::exists(none, ec)) {
+    fs::remove(live, ec);
+    fs::remove(none, ec);
+  }
+  fs::remove(dir / "neonrev_launcher.txt", ec);
+  fs::remove(dir / "neonrev_show.txt", ec);
+  std::fprintf(stderr, "launcher: Neon Rev: %s put back as it was%s\n", dir.string().c_str(),
+               ec ? (" (" + ec.message() + ")").c_str() : "");
+}
+bool NeonRevLeftOver(const fs::path& dir) {
+  std::error_code ec;
+  return fs::exists(dir / "d3d9.dll.before-neonrev", ec) || fs::exists(dir / "d3d9.dll.before-neonrev-none", ec) ||
+         fs::exists(dir / "neonrev_launcher.txt", ec) || fs::exists(dir / "neonrev_show.txt", ec);
+}
 
 // A file our programs look for: next to the program, in game\ or Private\, up to three folders up (as they do).
 bool FindUp(const fs::path& base, const std::vector<std::string>& names) {
@@ -444,6 +561,29 @@ Game Make(const Prog& p, const fs::path& base) {
   for (const fs::path& t : tried)
     if (fs::exists(t, ec) && !fs::is_directory(t, ec)) {
       g.exe = t;
+      if (std::string(p.id) == "nrev") {   // ours found; the game is the user's own
+        g.dll = t;
+        const fs::path dir = FindRevolution();
+        g.exe = dir.empty() ? fs::path() : dir / kRevExe;
+        if (dir.empty()) {
+          g.status = "Gridrunner Revolution needed";
+          g.help = {"Neon Rev runs inside your own Gridrunner Revolution (Llamasoft, 2010):",
+                    "install it from Steam - it is on sale there (app 27810).",
+                    "Elsewhere than Steam's libraries: set grrev_dir in userdata\\launcher_settings.txt."};
+        }
+        return g;
+      }
+      if (std::string(p.id) == "cst") {   // Trip-A-Tron's exe (one that knows YAK.PRG) + the shareware disk
+        if (!KnowsText(t, "colourspace_st")) {
+          g.status = "tripatron.exe too old";
+          g.help = {"This tripatron.exe predates Colourspace ST: use the one that came with this launcher."};
+        } else if (!FindUp(t.parent_path(), {"colour_space_llamasoft.msa", "Colourspace ST\\colour_space_llamasoft.msa",
+                                              "Colourspace ST\\YAK.PRG"})) {
+          g.status = "files needed";
+          g.help = {"Missing:", "the disk: colour_space_llamasoft.msa in Trip-A-Tron\\game\\Colourspace ST\\"};
+        }
+        return g;
+      }
       if (std::string(p.id) == "neon" && !NeonDataFound(t)) {
         g.status = "dashboard file needed";
         g.help = {"Drop dash.xex, or the whole \"Xbox 360 Dashboard.zip\", on this window:",
@@ -463,7 +603,7 @@ std::vector<Game> MakeGames(const fs::path& base) {
   for (const Prog& p : Progs()) out.push_back(Make(p, base));
   int ready = 0;
   for (const Game& g : out)
-    if (IsSynth(g.prog->id) && g.status.empty()) ++ready;
+    if (InShow(g.prog->id) && g.status.empty()) ++ready;
   for (Game& g : out)
     if (std::string(g.prog->id) == "show") {
       if (!lsshow::Available()) {
@@ -479,7 +619,7 @@ std::vector<Game> MakeGames(const fs::path& base) {
 
 // Seconds from a synth's start to a real light show in its showcase mode (measured 2026-11-22, with margin).
 double Warmup(const std::string& id) {
-  return id == "vlm" || id == "vlm2" ? 3 : id == "neon" ? 4 : id == "csp" ? 7 : id == "psy" ? 8 : 10;
+  return id == "vlm" || id == "vlm2" ? 3 : id == "neon" ? 4 : id == "cst" ? 4 : id == "csp" ? 7 : id == "psy" ? 8 : 10;
 }
 
 // True if the program's file has this text in it (an option it knows: older builds don't).
@@ -500,13 +640,45 @@ std::vector<lsshow::Synth> ShowPool(const std::vector<Game>& games, const fs::pa
   const std::string fit = std::string(" --showcase-fit=") + (settings::Str("show_fit", "fill") == "whole" ? "whole" : "fill");
   for (const Game& g : games) {
     const std::string id = g.prog->id;
-    if (!IsSynth(id) || !g.status.empty()) continue;
+    if (!InShow(id) || !g.status.empty()) continue;
     if (id == "trip" && !KnowsShowcase(g.exe)) {   // an older build would sit on Trip-A-Tron's title screen
       std::fprintf(stderr, "show: %s has no --showcase (too old): Trip-A-Tron left out\n", g.exe.string().c_str());
       continue;
     }
     lsshow::Synth s{id, g.prog->title, g.prog->detail, g.exe, "", Warmup(id)};
-    if (id == "trip")
+    if (id == "nrev") {
+      // Neon Rev: our DLL in the user's game (as the panel's A), plus neonrev_show.txt - its showcase: the window
+      // 1280x720 off-screen, no menu / pad / text, the show's right stick flies and turns, a new scene each turn -
+      // then Steam starts the game. It stays running for the whole show; afterwards closed and the folder put back.
+      // (Only if the game isn't running already: then it sits this show out.) The Steam overlay draws into the game's
+      // picture: README says how to turn it off for Gridrunner Revolution.
+      const fs::path dir = g.exe.parent_path(), dll = g.dll;
+      s.resident = true;
+      s.proc = kRevExe;
+      s.pad_arg = "-";   // (its stick block: named in the config, not on a command line)
+      s.start = [dir, dll](const std::string& config) -> std::string {
+        if (HANDLE h = FindProcess(kRevExe)) {
+          CloseHandle(h);
+          return "Gridrunner Revolution is running already: Neon Rev sits this show out";
+        }
+        std::string err = NeonRevInstall(dir, dll);
+        if (err.empty()) {
+          std::ofstream(dir / "neonrev_show.txt") << config;
+          const std::wstring url = std::wstring(L"steam://rungameid/") + fs::path(kRevApp).wstring();
+          if (reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open", url.c_str(), nullptr, nullptr, SW_SHOWNOACTIVATE)) <= 32)
+            err = "Steam couldn't be asked to start it";
+        }
+        if (!err.empty()) NeonRevRestore(dir);
+        else std::fprintf(stderr, "show: Neon Rev: Steam asked to start Gridrunner Revolution\n");
+        return err;
+      };
+      s.stop = [dir] { NeonRevRestore(dir); };
+      pool.push_back(s);
+      continue;
+    }
+    if (id == "cst")
+      s.args = "--program=YAK.PRG --showcase --window --window-size=1280x720 --userdata=\"" + ud + "\\cst\"" + music + fit;
+    else if (id == "trip")
       s.args = "--program=TRIP.PRG --showcase --window --window-size=1280x720 --userdata=\"" + ud + "\\trip\"" + music + fit;
     else if (id == "neon") {
       // Render resolution (setting show_neon_res, 2026-11-24: no low-res Neon on a powerful PC): "neon" = as
@@ -617,8 +789,14 @@ bool ForceForeground(HWND me) {
   if (GetForegroundWindow() == me) return true;
   if (IsIconic(me)) ShowWindow(me, SW_RESTORE);
   const HWND fg = GetForegroundWindow();
-  const DWORD fg_thread = fg ? GetWindowThreadProcessId(fg, nullptr) : 0;
+  DWORD fg_thread = fg ? GetWindowThreadProcessId(fg, nullptr) : 0;
   const DWORD my_thread = GetCurrentThreadId();
+  // Not tied to a program too busy to answer (2026-12-06: Gridrunner Revolution loading for 9 s had the front, and
+  // attaching to it froze the Lightshow that long): it must answer within 20 ms.
+  DWORD_PTR answer = 0;
+  if (fg_thread && fg_thread != my_thread &&
+      !SendMessageTimeoutW(fg, WM_NULL, 0, 0, SMTO_ABORTIFHUNG | SMTO_BLOCK, 20, &answer))
+    fg_thread = 0;
   const bool attached = fg_thread && fg_thread != my_thread && AttachThreadInput(my_thread, fg_thread, TRUE);
   BringWindowToTop(me);
   SetForegroundWindow(me);
@@ -813,6 +991,13 @@ int main(int argc, char** argv) {
     lsview::SetEntries(ViewEntries(games));
   };
   reload_games();
+  {   // Neon Rev: a run cut short (the launcher closed or crashed while the game ran) left our d3d9.dll in the game
+    const fs::path rev = FindRevolution();
+    if (!rev.empty() && NeonRevLeftOver(rev)) {
+      if (HANDLE h = FindProcess(kRevExe)) CloseHandle(h);   // (running: Neon Rev may be on - leave it)
+      else NeonRevRestore(rev);
+    }
+  }
   if (select_arg >= 0 && select_arg < int(games.size())) sel = select_arg;
   int card = -1, card_scroll = 0;   // the history card open (entry), its scroll
   if (card_arg >= 0 && card_arg < int(games.size())) {
@@ -923,6 +1108,8 @@ int main(int argc, char** argv) {
   };
 
   int starting_i = -1;
+  fs::path nrev_dir;              // Neon Rev: the game's folder while our d3d9.dll is in it
+  uint64_t nrev_wait_since = 0;   // Neon Rev: Steam asked to start the game; waiting for its process
   auto draw_starting = [&] {
     lsview::DrawStarting(ren, starting_i, starting);
     SDL_RenderPresent(ren);
@@ -937,6 +1124,32 @@ int main(int argc, char** argv) {
     }
     if (std::string(g.prog->id) == "show") {
       begin_show(i);
+      return;
+    }
+    if (std::string(g.prog->id) == "nrev") {   // our d3d9.dll into the user's game, then Steam starts the game
+      const fs::path dir = g.exe.parent_path();
+      if (HANDLE h = FindProcess(kRevExe)) {
+        CloseHandle(h);
+        message = "Gridrunner Revolution is already running - close it first";
+        return;
+      }
+      const std::string err = NeonRevInstall(dir, g.dll);
+      if (!err.empty()) {
+        message = "Neon Rev: " + err;
+        return;
+      }
+      nrev_dir = dir;
+      starting = "STARTING NEON REV THROUGH STEAM...";
+      draw_starting();
+      if (!SDL_OpenURL((std::string("steam://rungameid/") + kRevApp).c_str())) {
+        NeonRevRestore(dir);
+        nrev_dir.clear();
+        starting.clear();
+        message = "could not ask Steam to start Gridrunner Revolution";
+        return;
+      }
+      if (autostart >= 0) std::fprintf(stderr, "launcher: Neon Rev: d3d9.dll in %s, asked Steam\n", dir.string().c_str());
+      nrev_wait_since = SDL_GetTicksNS();
       return;
     }
     starting = std::string("STARTING ") + g.prog->title + "...";
@@ -1266,6 +1479,30 @@ int main(int argc, char** argv) {
         if (autostart >= 0) std::fprintf(stderr, "launcher: taking the front back: %s\n", ok ? "ok" : "refused");
       }
     }
+    if (nrev_wait_since) {   // Neon Rev: Steam starts the game (Steam itself first, if it wasn't running)
+      const uint64_t t = SDL_GetTicksNS() - nrev_wait_since;
+      if (HANDLE h = FindProcess(kRevExe)) {
+        nrev_wait_since = 0;
+        child = h;
+        child_started = SDL_GetTicksNS();
+        child_pushed = 0;
+        if (autostart >= 0) std::fprintf(stderr, "launcher: Neon Rev: the game is running (pid %lu) after %.1f s\n",
+                                         GetProcessId(h), t / 1e9);
+      } else if (t > 120000000000ull) {   // 2 minutes
+        nrev_wait_since = 0;
+        NeonRevRestore(nrev_dir);
+        nrev_dir.clear();
+        starting.clear();
+        message = "Gridrunner Revolution didn't start - is Steam running and signed in?";
+      } else {
+        draw_starting();
+        SDL_Event e;
+        while (SDL_PollEvent(&e))
+          if (e.type == SDL_EVENT_GAMEPAD_ADDED) SDL_OpenGamepad(e.gdevice.which);
+        SDL_Delay(250);
+        continue;
+      }
+    }
     if (child) {   // a program is running on top: give it the front, wait for it, then come back
       if (WaitForSingleObject(child, 50) == WAIT_OBJECT_0) {
         DWORD code = 0;
@@ -1273,6 +1510,10 @@ int main(int argc, char** argv) {
         if (autostart >= 0) std::fprintf(stderr, "launcher: program ended (exit code %lu)\n", code);
         CloseHandle(child);
         child = nullptr;
+        if (!nrev_dir.empty()) {   // Neon Rev: the game folder as it was
+          NeonRevRestore(nrev_dir);
+          nrev_dir.clear();
+        }
         if (code == kRestartedCode && starting_i >= 0) {   // it restarted itself: wait on its successor
           if (HANDLE next = NewestProcess(games[starting_i].exe)) {
             if (autostart >= 0)
@@ -1534,6 +1775,8 @@ int main(int argc, char** argv) {
     SDL_RenderPresent(ren);
   }
   lsshow::End();
+  SDL_HideWindow(win);
+  lsshow::Finish();   // (Neon Rev from a show: the game closed and its folder put back before we go)
   lsview::Shutdown();
   SDL_DestroyRenderer(ren);
   SDL_DestroyWindow(win);

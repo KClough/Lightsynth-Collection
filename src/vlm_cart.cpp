@@ -62,6 +62,7 @@ std::vector<uint8_t> Build(const std::vector<uint8_t>& jag, Info* info, std::str
   // read and thrown away (the analysis sees silence). With no CD it never clears, so the branch around the discard,
   // $F1BC5A "jr eq" (D4A2), becomes "jr always" (D4A0): every sample reaches the analysis.
   std::vector<uint8_t> core_copy(core, core + size);
+  if (info) info->core = core_copy;
   {
     static const uint8_t kDspStart[] = {0x98, 0x1E, 0xBA, 0x34, 0x00, 0xF1, 0xD3, 0xC0};   // movei #$F1BA34,r30; jump
     auto d = std::search(core_copy.begin(), core_copy.end(), std::begin(kDspStart), std::end(kDspStart));

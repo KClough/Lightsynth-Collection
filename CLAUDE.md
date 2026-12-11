@@ -1,6 +1,6 @@
 # Lightsynth Collection - Jeff Minter's light synths on the PC
 
-Six of Jeff Minter's light synths (1984-2005), each running on modern PCs and reacting to whatever music the PC
+Eight of Jeff Minter's light synths (1984-2010), each running on modern PCs and reacting to whatever music the PC
 plays, behind one launcher with a live Lightshow that mixes them. Plan, status and ideas: PLAN.md. Repository:
 https://github.com/jedeyesniv-art/Lightsynth-Collection. Same toolchain and spirit as the Tempest Collection and
 Llamasoft on the ST.
@@ -24,7 +24,8 @@ Edit / Write tools: Python edit scripts in shell heredocs have turned "\n" in C+
   VirtualLightMachine.jag sits at the repo root (mwenge's build: github.com/mwenge/vlm releases).
 - reference/ (not in git): mwenge/psychedelia and mwenge/vlm (sources + vlm-syms.txt). mwenge's index of
   Llamasoft sources: https://mwenge.github.io/llamaSource/.
-- Licences: our code MIT-0 (LICENSE); vlm.exe is GPL-3 as a whole (Virtual Jaguar, static). licenses/
+- Licences: our code MIT-0 (LICENSE); vlm.exe too since 2026-12-08 (native; the Virtual Jaguar core only in the
+  test build vlmcheck.exe, never shipped - GPL-3 as a whole). licenses/
   THIRD-PARTY-NOTICES.txt = every part, its licence, which exe, where the source is; licenses/ also has
   mingw-w64-winpthreads (static in the core DLLs) and C++/WinRT. The package puts LICENSE.txt + the notices in every
   folder's licenses\, each program's own third-party texts beside them. tripatron/licenses and neon/licenses have
@@ -36,30 +37,50 @@ Edit / Write tools: Python edit scripts in shell heredocs have turned "\n" in C+
   build_prof\sampler.exe 15 out.txt <full path>\build_prof\vlm.exe --headless ...
 - Build: build.bat (clang + Ninja in the VS 18 environment; from PowerShell: cmd /c build.bat) -> build\: vlm.exe,
   psychedelia.exe, colourspace.exe, lightsynth.exe, mixtest.exe.
-- Two independent programs with their own builds (nothing is built from the projects they came from):
+- Three independent programs with their own builds (nothing is built from the projects they came from):
   - tripatron\: Trip-A-Tron on our own Atari ST machine (from Llamasoft on the ST, stripped to Trip-A-Tron) ->
     tripatron\build\tripatron.exe (tripatron\build.bat; SDL = ours, Musashi in tripatron\third_party). Disk:
     Private\Trip-A-Tron\. Notes: tripatron\CLAUDE.md.
-  - neon\: Neon, the Xbox 360 dashboard's light synth, statically recompiled -> neon.exe (neon\build.bat; the
+  - neon\: Neon, the Xbox 360 dashboard's light synth, statically recompiled; shipped as native Neon (its own D3D
+    and drawing on SDL's GPU API, on our own runtime - no SDK DLLs; neon\NATIVE.md; the package's neon.exe =
+    neon_lite.exe) (neon\build.bat; the
     installed ReXGlue SDK in neon\third_party\rexglue-sdk\win-amd64, not in git). Generated C++ (neon\generated\
     default / trimmed, made from dash.xex) and neon\out are git-ignored. Full build ~10 min. Notes: neon\CLAUDE.md.
+  - neonrev\: Neon Rev - Neon's later PC engine inside the user's own Gridrunner Revolution (Steam, bring your own),
+    shown alone: a 32-bit d3d9.dll (neonrev\build.bat -> neonrev\build\d3d9.dll), started by
+    neonrev\start_neonrev.bat. Handed over from the Gridrunner Collection 2026-12-05. Notes: neonrev\CLAUDE.md,
+    neonrev\NOTES.md. In the launcher since 2026-12-06 (id nrev; below).
 
 ## Launcher (lightsynth.exe -> LightsynthCollection.exe)
 - src/ls_launcher.cpp (process / focus handling from the Tempest Collection's launcher) + src/ls_view.cpp (3:4 cover
-  panels, pixel font, warp). Entries in date order: psy, csp (next to the launcher, --from-launcher), trip
-  (tripatron.exe --program=TRIP.PRG), vlm, vlm2 (VLM-2\vlm2.exe), neon (neon.exe), the Lightshow, ALSO BY
-  LLAMASOFT. The forks' exes:
+  panels, pixel font, warp). Entries in date order: psy, csp (next to the launcher, --from-launcher), cst
+  (Colourspace ST: tripatron.exe --program=YAK.PRG; greyed if that exe lacks "colourspace_st" or the disk
+  colour_space_llamasoft.msa isn't found - FindUp: Private\ in the repo, Trip-A-Tron\game\Colourspace ST\ in a
+  package), trip (tripatron.exe --program=TRIP.PRG), vlm, vlm2 (VLM-2\vlm2.exe), neon (neon.exe), nrev (Neon Rev), the Lightshow,
+  ALSO BY LLAMASOFT. The forks' exes:
   settings trip_exe / neon_exe, else Trip-A-Tron\ / Neon\ next to the launcher, else ..\tripatron\build\tripatron.exe
   and ..\neon\dist\Neon\neon.exe. Programs start in their own folder; missing exes / cores / disks grey the panel
   with what's missing.
 - Backgrounds: one small light synth per program played by music.cpp (setting react), calm drift in silence: psy =
-  blocky four-way mirrored star trails in C64 colours, csp = mirrored lightform rings, trip = spinning polygon /
+  blocky four-way mirrored star trails in C64 colours, csp = mirrored lightform rings, cst = ST-pixel dashes at a wandering light's
+  four- / six-way images (the symmetry flips on strong beats) in a turning feedback, coral, trip = spinning polygon /
   star feedback, vlm = spectrum ring in a zooming feedback, vlm2 = a four-way mirrored Lissajous figure of dots in
-  a turning feedback (teal into violet), neon = inward tunnel, beat rings.
+  a turning feedback (teal into violet), neon = inward tunnel, beat rings, nrev = a lime grid rippling by band in
+  an outward, turning feedback, a magenta ribbon brighter on the beats.
+- Neon Rev (nrev; the same as neonrev\start_neonrev.bat): our d3d9.dll (setting neonrev_dll, else Neon Rev\ next to
+  the launcher, else ..\neonrev\build) + the user's Gridrunner Revolution (setting grrev_dir, else FindRevolution:
+  every Steam library in libraryfolders.vdf with appmanifest_27810.acf -> steamapps\common\<installdir>); greyed
+  "Gridrunner Revolution needed" without it. A: NeonRevInstall (the folder's d3d9.dll kept as
+  d3d9.dll.before-neonrev / -none, ours in, neonrev_launcher.txt = our pid: its menu then says "Return to
+  launcher"), steam://rungameid/27810, then waits (up to 2 min, "STARTING NEON REV THROUGH STEAM...") for
+  GridRunnerRev_PC.exe and follows it as any program; when it ends NeonRevRestore. Refused while the game runs. At
+  start a leftover (a cut-short run, the game not running) is put back. Tested 2026-12-06 (--autostart=6; 7 since Colourspace ST's panel): game
+  running 1.5 s after Steam was asked, folder put back after. In the Lightshow since 2026-12-06 (below: resident).
+  Not done: the Deck (WINEDLLOVERRIDES as a launch option).
 - X (keyboard H) = the history card (Prog::card). Y (keyboard M) = the manual reader (lsview::DrawManual; >= 82
   columns, long lines wrapped with their indent; up / down + held repeat, left stick smooth, left / right page,
   LB / RB ten pages, Home / End; position kept per manual). manuals\<id>.txt next to the launcher, else
-  Private\manuals\: csp.txt = Colourspace's manual from Antic's disk B (Colourspace B.atr is a DOS 2 disk with a doc
+  Private\manuals\: cst.txt = SPACE.TXT from Colourspace ST's disk, csp.txt = Colourspace's manual from Antic's disk B (Colourspace B.atr is a DOS 2 disk with a doc
   reader + DOC.000 / DOC.001, extracted by following the DOS 2 sector chains), trip.txt = MANUAL.TXT from
   Trip-A-Tron's folder (Piku's 2003 transcription), neon.txt = minotaurproject.co.uk/x360manual.php + 360m1-4.php
   (fetch with plain http), paragraphs rejoined, cp1252 quotes fixed, pictures left out. Psychedelia and the VLM have
@@ -70,8 +91,8 @@ Edit / Write tools: Python edit scripts in shell heredocs have turned "\n" in C+
   entry ("Add to Steam", or "Steam library art" once it is in Steam; not shown without Steam, nor on the Deck before
   it is in Steam) and the key S. Not in Steam yet: Steam running -> "choose it again" within 6 s, then steam.exe
   -shutdown, the entry "Lightsynth Collection" + art written, Steam started again. In Steam already (always on the
-  Deck): the art only. Art: tools/steam_art.py -> Art\steam\ (capsule 600x900: the seven panels in rows of 2 / 3 /
-  2; wide 920x430: in a row; hero 1920x620: the carousel, the middle one largest; logo, icon_256); the package copies
+  Deck): the art only. Art: tools/steam_art.py -> Art\steam\ (capsule 600x900: the nine panels in rows of 3; wide
+  920x430: in a row; hero 1920x620: the carousel, the middle one largest; logo, icon_256); the package copies
   it to steam_art\. Tests: --steam-button, LAUNCHER_NO_REGISTRY=1 +
   STEAM_COMPAT_CLIENT_INSTALL_PATH=<fake root with userdata\<id>\config\localconfig.vdf> +
   LAUNCHER_STEAM_NOT_RUNNING=1 (never closes a real Steam), LAUNCHER_FAKE_WINE=1.
@@ -96,9 +117,12 @@ Edit / Write tools: Python edit scripts in shell heredocs have turned "\n" in C+
   it. The list reloads on the one that took it ("VLM-2 IS READY"). Logs: userdata\<id>_install.txt.
 - Icons: tools/make_icons.py -> res\icons\*.ico, in each program's accent colour (launcher a five-colour pinwheel,
   Psychedelia mirrored trails, Colourspace lightform rings, Trip-A-Tron a turning star, VLM a spectrum ring, VLM-2 a
-  Lissajous figure (teal into violet), Neon a tunnel); res\<name>.rc (icon + version info); copies in tripatron\res and neon\res.
-- Panel art: tools/launcher_art.py -> Art\panels\ (git-ignored): psy / csp covers, trip cut from a scan, vlm from a
-  vlm.exe shot, neon from a neon.exe window capture (how they were taken is in the script).
+  Lissajous figure (teal into violet), Neon a tunnel, Neon Rev a bent lime grid with a magenta ribbon); res\<name>.rc
+  (icon + version info; Colourspace ST has none of its own: it is tripatron.exe); copies in tripatron\res, neon\res and neonrev\res (neonrev.rc: built into its d3d9.dll).
+- Panel art: tools/launcher_art.py -> Art\panels\ (git-ignored): psy / csp covers, cst from a CRT++ window shot of
+  tripatron.exe (logs\art\cst_1300.bmp), trip cut from a scan, vlm from a
+  vlm.exe shot, neon from a neon.exe window capture, nrev from a full-screen shot of Neon Rev (logs\art\nrev_44.png)
+  (how they were taken is in the script).
 - Tests: build\lightsynth.exe --shot=x.bmp --frames=N --select=i --card=i --scroll=k --music=logs\test120.wav
   --menu; --autostart=i logs the start / focus / exit on stderr. From PowerShell use Start-Process -Wait (WIN32).
 
@@ -108,14 +132,16 @@ Edit / Write tools: Python edit scripts in shell heredocs have turned "\n" in C+
   (tools/package_readme.txt), art\, steam_art\, manuals\, licenses\, userdata\ (the launcher's); each program in its
   own folder - Psychedelia\, Colourspace\, Virtual Light Machine\ (exe, core DLL, game\ with its disk, system\,
   licenses\, userdata\), VLM-2\ (vlm2.exe, game\ with Private\VLM2\nuon.zip in the local copy only, licenses\ + 
-  VLM2-Nuon-MIT.txt + miniz-LICENSE.txt), Trip-A-Tron\, Neon\. Without -SkipBuild it builds all three (ours, tripatron, Neon's
-  packager). userdata folders survive repackaging.
-- -Public [-Version 1.1] = the release: dist\public\LightsynthCollection\ made fresh (empty userdata, no seeds;
+  VLM2-Nuon-MIT.txt + miniz-LICENSE.txt), Trip-A-Tron\ (+ game\Colourspace ST\colour_space_llamasoft.msa, public too),
+  Neon\, Neon Rev\ (d3d9.dll + licenses\; nothing of the
+  game). Without -SkipBuild it builds all four (ours, tripatron, neonrev, Neon's packager). userdata folders survive repackaging.
+- -Public [-Version 2.0] = the release: dist\public\LightsynthCollection\ made fresh (empty userdata, no seeds;
   Trip-A-Tron installs itself from TRIP1.TOS on first run), the four disks in, Neon\game\ and VLM-2\game\ empty,
   README without the "Don't share it" line, a scan (fails on .xex / .bin / .pdb / .log / .zip or userdata files;
   warns on local paths - the exes carry only source / PDB paths of the build machine), then
-  LightsynthCollection-<v>.zip (~43 MB). Verified from the unpacked zip outside the repo (1.1, 2026-12-01): Neon and
-  VLM-2 greyed with the instructions, --drop of dash.xex / nuon.zip makes each ready, all six and the Lightshow run.
+  LightsynthCollection-<v>.zip (2.0: 38.8 MB). Verified from the unpacked zip outside the repo (2.0, 2026-12-11,
+  Windows-only PATH): Neon and VLM-2 greyed with the instructions, --drop of dash.xex / nuon.zip makes each ready,
+  all seven exes run (version info 2.0) and the Lightshow puts them on air.
 - Every DLL we ship must import only Windows DLLs: objdump -p <dll> | grep "DLL Name"; test launches with MinGW /
   Git\usr / Strawberry off PATH (a core once imported libwinpthread-1.dll, found only through Git Bash's PATH).
 
@@ -131,18 +157,32 @@ Edit / Write tools: Python edit scripts in shell heredocs have turned "\n" in C+
   process of that exe.
 
 ## The Lightshow (src/ls_show.cpp, the director)
-- A panel (id "show": lilac; background = the six backgrounds in turn; cover = the six panels as slanting bands).
+- A panel (id "show": lilac; background = the seven backgrounds in turn; cover = the seven panels as slanting bands).
   mix_capture.cpp: Windows.Graphics.Capture (C++/WinRT, Windows SDK 10.0.26100) captures each synth's window on the
   GPU into an SDL texture, cropped to the client area (DWM extended frame bounds). The renderer must be "direct3d11"
   with SDL_HINT_RENDER_DIRECT3D_THREADSAFE (else the free-threaded frame pool fails with E_NOINTERFACE; any other
   renderer and the panel says "can't run on this PC"); COM is MTA (CoInitializeEx before SDL). Captures stay live
   while covered or off-screen (past the virtual screen's right edge, WS_EX_TOOLWINDOW, bottom of the z-order).
-- One synth on air, the next started its warm-up + 3 s before it is due (Warmup(): VLM / VLM-2 3, Neon 4, csp 7, psy 8,
-  trip 10 s), off-screen 1280x720, own userdata (userdata\lightshow\), all in a job object (killed with the show or
+- One synth on air, the next started its warm-up + 3 s before it is due (Warmup(): VLM / VLM-2 3, Neon / cst 4, csp 7,
+  psy 8, trip 10 s), off-screen 1280x720, own userdata (userdata\lightshow\), all in a job object (killed with the show or
   the launcher). Order: a shuffled bag (all come round before any repeats, never the one on air). After
   show_seconds (default 40) it waits for a moment (sections as performer.cpp): drop = burst (new one added at full,
   old fades 2 s) or a 0.8 s iris, breakdown = a duet, phrase (16 beats) = one of cut / burst 1.5 s / crossfade 3 s /
   lighten 4 s / wipe 1.2-2.4 s, > 16 s waiting = crossfade or wipe on a beat, > 24 s or silence = 5 s crossfade.
+- Neon Rev is resident (Synth::resident, 2026-12-06): Steam starts the game, one copy, so the show asks for it once
+  as it begins (ShowPool's start(): refused if the game runs already - it sits that show out; NeonRevInstall +
+  neonrev_show.txt "launcher / pos / size / pad" + steam://rungameid/27810), finds GridRunnerRev_PC.exe on the
+  starter thread (up to 2 min), and keeps it between its turns (Retire -> g_resident, below normal; Pick takes it only
+  from there, ready - one failure and it is out). End: WM_CLOSE / terminate + NeonRevRestore on a thread; the
+  launcher's exit waits for it (lsshow::Finish). Its window is ON the primary screen (0, 0), bottom of the z-order,
+  behind the show - not off-screen as the others: Direct3D 9 presents only what lies on a screen, and off every
+  screen the capture was the window's blank white (the game's own frames fine: DLL setting show_probe = N saves the
+  back buffer every N s). Its DLL in showcase (neonrev\CLAUDE.md): windows in that place and never activated
+  (CreateWindowExA / ShowWindow / SetWindowPos hooked - the first test's game took the front for its 9 s load, and
+  ForceForeground's AttachThreadInput to it froze the show 9 s; ForceForeground now only attaches to a window that
+  answers WM_NULL within 20 ms). Tested 2026-12-06 (--show-only=nrev,vlm2): on air, its picture right, no late
+  frames, the front kept, the folder put back at the start (a leftover) and at the end. The Steam overlay / Discord
+  would draw into its picture (README: turn the overlay off for the game).
 - Every layer is DrawLayer: a texture added (ONE/ONE) or MAX-blended (lighten), whole or as a 64x36 mesh whose
   vertex colours carry a weight (WipeWeight: soft edge 0.15; left / right / down / up / diagonal / iris / doors /
   shutters). Duet = both on (added 0.7 each, or lightened) after a 2.5 s way in, until a drop (0.4 s out), a phrase
@@ -212,6 +252,11 @@ Edit / Write tools: Python edit scripts in shell heredocs have turned "\n" in C+
   rebuilds just those; only commit the ones changed.
 
 ## Virtual Light Machine (vlm.exe)
+- Two builds of one source (vlm_main.cpp, vlm_fx.cpp): vlm.exe = native only (library vlmnative: the engine, no
+  emulator, imports only Windows DLLs; shipped, MIT-0) and vlmcheck.exe = + VLM_WITH_EMULATOR: the Virtual Jaguar
+  core (host.cpp, vj_core), --engine=emulated, vlm_blitcheck and every check below (VLM_BLITCHECK / MACHINECHECK /
+  PICCHECK / PADCHECK, --plain-blit, --core, --key, --wav, --ramdump, --crytest). Every check runs as
+  build\vlmcheck.exe --engine=emulated ... (the history below says vlm.exe: read vlmcheck.exe).
 - VirtualLightMachine.jag (mwenge's build, MD5 0c29604b...) = the Jaguar CD boot ROM: CD BIOS + CD player front end
   (cdfront) + the VLM core. We don't emulate the CD player: vlm_cart.cpp takes the core out (cdboot1.s's copy loop:
   lea vlm,a0 / lea $192000,a1 / lea vlmx,a2; 110508 bytes) and builds a cartridge in memory: the original header, a
@@ -234,8 +279,12 @@ Edit / Write tools: Python edit scripts in shell heredocs have turned "\n" in C+
   (effects 1-4, 7, 8 have feedback window dvf_ws_x 0 in banks.s, but 5, 6 and 9 have one and 5 / 6 are fully black
   - real VLM or our emulation: not known). Six more mostly-black effects are left out of chance (vlm_fx::Dark: 3-1,
   6-1, 2-3, 1-9, 6-6, 7-8). The d-pad still reaches all.
-- Controls (vlm_menu.cpp): d-pad / stick left-right = effect, up-down = bank (repeat when held); Y random; LB / RB
-  effect; Start auto change on / off; A B X = Jaguar A B C (VLM's envelope triggers); Back / Esc menu; F11. Keys:
+- Controls (vlm_menu.cpp): d-pad left-right = effect, up-down = bank (repeat when held); left stick = the Jaguar
+  d-pad (VLM's interactor: "Steer the effect"); right stick = CRT++'s trails; Y random; LB / RB
+  effect; Start auto change on / off; A B X = Jaguar A B C (VLM's envelope triggers); Back / Esc menu; F11. The
+  first touch of the left stick or A / B / X turns VLM mode on (toast; off again at a restart) - not from the start:
+  VLM mode centres the interactor, which changes the resting picture; scripted --press of a direction / a / b / y
+  counts as a touch. Keys:
   arrows, R, Space, Z X C, number row. Auto change (auto_fx): off / 15 / 30 / 60 (default) / 120 s / 32 beats, random
   or next (auto_order); not while silent. The last effect is saved. Toast with the name.
 - Look: CRT++ by default, native 326 x 240, 4:3 as big as fits. Frames keep running while the menu is open.
@@ -254,6 +303,73 @@ Edit / Write tools: Python edit scripts in shell heredocs have turned "\n" in C+
   --set=fx_effect=<1-9> --set=auto_fx=0; VLM_DEBUG=1 logs the 68K / GPU / DSP PCs, the effect, pixcon / piycon /
   pad / mode every 60 frames. Window: --winsize=WxH --frameshot=F:x.bmp (quits after). Silence = black picture.
 - Not done: file playback / drag and drop, the edit mode (Pause; mwenge's hack), why bank 9 is dark.
+- Native VLM (PLAN.md "Next phase"): VLM_BLITCHECK=1 vlm.exe --headless --plain-blit=0 ... checks our model of beta's
+  feedback blits (src/vlm_blitcheck.cpp) against the core's accurate blitter, blit by blit (core hook
+  vjHostBlitDone); "blitcheck: bad ..." lines and a tally at the end. All of beta's blits are exact (both kinds, all
+  90 effects): rotate / scale 41802F41 and the straight phrase-mode copy 41802E01, whose lines end on the next phrase
+  boundary (x + n rounded up to 4) before the step is added. VLM_BLITCHECK=probe also re-runs the core's engine on a
+  test pattern (BlitterStateSave / Load, BlitterMidsummer2) and prints each kind of straight copy's per-line spans.
+  "betacheck": while beta's code is in GPU RAM, each of its blits (00010200 / 41802F41 / 01800F41 / 41802E01) is
+  predicted by src/vlm_beta.cpp (Run: the fxobj at GPU r18 + $F03F44 / $F03F54 -> the blits, register by register)
+  and compared: all exact (PLAN.md). VLM_GPUDUMP=<file> saves GPU RAM at the first turned copy (jrisc_dis.py;
+  note it prints shlq's raw field, 32 - n). beta's code sits at $F03000 (absolute jump targets; the listing's
+  comment offsets are 8 more). "paramcheck": omega's per-fxobj parameter update (src/vlm_params.cpp; omega resident
+  at $F03A78, update $F03BB2..$F03DBE) run by our model at its start and compared at its end - all exact.
+  "audiocheck": psi's music analysis (src/vlm_audio.cpp: the DSP's FFT -> 64 held bins -> avbank's 5 bands -> the
+  levels at envvals $1E80B4 and trig $F03F3C), predicted from psi's state at $F03000 + each FFT long as the GPU
+  loaded it ($F03046), compared at $F03096 - all exact. VLM_PSIDUMP=<prefix> saves GPU + DSP RAM at psi's start.
+  "alphacheck": alpha (src/vlm_alpha.cpp: modes 0 starfield / 2 sheet / 9 wave figure, mirrors, dot kinds) run at
+  the module's start, the screens + fxobj compared at its return to omega ($F03B40 echo, $F03BB2 live) - all exact.
+  VLM_MODULES=1 lists the modules each effect runs; VLM_MODDIFF=<module> what a module writes; VLM_MODDUMP=<file>
+  its code.
+  "framecheck": whole frames by src/vlm_frame.cpp (omega's loop: echoes, live runs, updates, psi; vlm_blit.cpp
+  does the blits) on a copy of RAM saved at the frame's start ($F03A90), compared at its end ($F03DEC). Every module
+  is modelled: alpha, beta, delta, sigma, theta, epsilon (alpha's plotter: src/vlm_plot.h), gamma (Gouraud
+  triangles: vlm_blit::Gouraud, "gourdcheck" checks each span against the core). tools/vlm_sweep.sh [song] [frames]
+  = framecheck over all 90 effects: 17287 of 17295 frames identical with two songs (the 8 others: the first frame
+  after a change into 10-4..10-7, the 68K still unpacking the effect after the snapshot). Core hook
+  vjHostGpuHook / vjHostGpuHookPc[8] (gpu.c: called before the GPU runs a listed address; the idle skip is off
+  while set - no change to the picture).
+  "fftcheck" (always on with VLM_BLITCHECK): the DSP's FFT (src/vlm_fft: every 7th line-in pair, mono (l >> 4 +
+  r >> 4) >> 1, 256 samples, a 256-point FFT in 8.8 twiddles with the DSP's 32 x 16 split products, |re| + |im| of
+  128 bins at $F1B030) - each run's samples ($F1BA60) through our Transform, compared at its end ($F1BC30): all
+  exact; where the samples came from in the music: every 7th pair, 23 kept samples dropped while it computes
+  (vlm_fft::Feed). Core hook vjHostDspHook / vjHostDspHookPc[2] (dsp.c / dsp_exec_untimed.h, as the GPU's).
+  The 68K side (src/vlm_machine: Machine = RAM + GPU RAM, a Bus): Boot(core, bank, effect) - the core at $192000
+  (vlm_cart::Info::core; size + FNV-1a checked), screens $7700, the wave tables from the sine table, six default
+  sub-effects (ifxobj's stores replayed from its own code at $193036), the delay lines, the bank, theta's empty list,
+  the cube, the GPU's variables; Select = gm (the bank's 9 effects, each (skip, byte) pairs on the one before, the
+  first on the defaults; av1 $19B0F8) + skidoo (the list, each oscillator's wave table by mode, the interactor block
+  from sub-effect 0 +$380, delay lines reset); Swap after each frame. Nothing else the GPU reads changes between
+  frames (VLM_68KDIFF=1 lists what the 68K changes; VLM_READMAP=1 every address a frame reads before writing it).
+  "machinecheck": VLM_MACHINECHECK=1 boots ours on the emulator's first frame and compares area by area (identical
+  but 3 image bytes: the DSP's "initialised" flag, our line-in patch), and checks each unpack (89 of 89 exact);
+  =chain also runs every frame on our own RAM from boot, compared at its end (the 68K's own areas left out): all
+  90 effects, two songs, 8661 of 8662 frames exact (the other: vlm_fx choosing the same effect again at start,
+  inside one frame); an effect change the emulator makes mid-frame is taken over. VLM_RAMDUMP=F:<file> (relative
+  path) saves RAM + GPU RAM at the F-th frame's start; VLM_WHERE=1 prints the frame's pointers.
+  The picture (src/vlm_picture: the shown screen from (24, 69), 326 x 238 + 2 black rows, scaled by 2^skale
+  $1AF06C; the Jaguar logo = beastie 3 from delta's mode 3; skale / logo one frame late; CRY -> RGB a 256 x 3 table
+  measured with vlm.exe --crytest=F): VLM_PICCHECK=1 vlm.exe --headless ... compares it with the core's picture
+  each frame - 8992 of 8996 (the 4: first frames after a change into a scaled effect). --ramdump=F:<file> = 2 MB
+  of RAM after frame F.
+  The native loop (src/vlm_engine): setting engine = native (default) | emulated, --engine=. Music ->
+  vlm_fft::Feed -> at the blank Machine::Select or vlm_pad::Blank -> vlm_frame::Frame -> Swap -> the picture; 0.6 ms
+  a frame (the core 3.1). The pad (src/vlm_pad: symadj - the A / B / C envelopes into envvals +14 / +12 / +10, and
+  in VLM mode the d-pad's inertial pixcon / piycon -> px / py): VLM_PADCHECK=1 vlm.exe --headless (with
+  VLM_VLMMODE=1 = VLM mode from frame 30, --press=...) runs it on the RAM before each emulated frame with the pad
+  the core read (the frame before's) and compares - all but 1 of ~15000 blanks exact, allowing the emulator's own
+  timing (a pad read a blank early; every 720 frames a frame with two blanks, then one with none).
+  Widescreen (native only; setting widescreen = 1 default, the PICTURE menu; --aspect=W:H headless, --cmd=F:wide=N):
+  src/vlm_geom - the screens become canvases ex columns / ey rows wider around the same coordinates (logical (0, 0)
+  unchanged: mirrors, centres, effect data as they were), $400000 up (Machine::SetGeometry, pictures carried over).
+  The plotters (vlm_plot, sigma, delta), the blitter model (a 384-wide window = the canvas, logical clipping) use
+  it; beta grows a feedback window to the canvas's edges on each side that reaches the 4:3 view's (scaled by skale,
+  16 view pixels' tolerance: the enlarged effects stop 2-6 pixels short) with the same per-pixel sampling (start
+  moved back by whole steps, each line's true advance kept). Engine::SetWide(side): side columns more each side of
+  the picture (SideFor: the window's aspect; pixel aspect (4/3) 240 / 326; up to 320 = ~4:1), a square canvas of
+  the view + 58. ex = ey = 0 at 4:3: the checks unchanged (framecheck / chain / piccheck as before). Cost: 1.4 ms a
+  frame at 16:10, 1.6 at 16:9, 2.5 at 21:9, 5 at 32:9 (4:3 0.6). VLM_WIDEDEBUG=1 prints beta's windows.
 
 ## VLM-2 (Nuon, 2000) - research, not in the collection yet
 - Goal: a native VLM-2 (as the Tempest Collection's native T3K). VLM-2 lives in the Samsung DVD-N501's firmware
@@ -470,7 +586,7 @@ Edit / Write tools: Python edit scripts in shell heredocs have turned "\n" in C+
   runs in floats, only the stores are half: the N501 frames (multiples of 64 within +-16320) are exact in half, the
   previews (not rounded, never fed back) lose up to an eighth of a step. 4K: 4 x 66 MB. Storage buffers are
   (RW)ByteAddressBuffers in the shaders: SDL's D3D12 backend makes every storage-buffer view RAW (stride 0), and a
-  StructuredBuffer through it is undefined - fine on NVIDIA, a black remaster reported elsewhere (1.1). vlm2.exe logs
+  StructuredBuffer through it is undefined - fine on an RTX 5070 Ti, a black remaster on a GTX 1060 (Pascal; 1.1, reported). vlm2.exe logs
   SDL's messages and a crash's module + offsets (llvm-symbolizer --obj=build_prof\vlm2.exe --relative-address). Shaders IEEE-strict (-Gis):
   with dxc's fused multiply-adds effect 2 (layer copy) drifted from the CPU's by 1% of pixels a frame; without,
   identical.
@@ -503,9 +619,10 @@ Edit / Write tools: Python edit scripts in shell heredocs have turned "\n" in C+
 - Colourspace (Atari 800, OS B Altirra, PAL, no BASIC, SIO accel; Colourspace A.atr): starts in its own auto demo;
   with music, A is pressed at frame 150 ("TERMINATED"). Presets Esc 1-0 < > Backspace; S symmetry, E explosion mode.
   F2 / F3 / F4 = Option / Select / Start.
-- performer.cpp: the music plays the stick (below); full mode: a random preset every 32 beats, pattern every 48,
-  symmetry on strong beats >= 6 s apart. The player's stick / fire takes over at once (1.5 s quiet after), their
-  choices keep the automatic ones away for 15 s. music_mode 2 full / 1 pulse / 0 off (Start cycles).
+- performer.cpp: the music plays the stick and the live settings (below); full mode: choices at the conductor's
+  sections. The player's stick / fire takes over at once (1.5 s quiet after), their choices keep the automatic
+  ones away for 15 s. music_mode 2 full / 1 pulse / 0 off (Start cycles). A new show each run (PERFORMER_SEED=n:
+  the same one, for tests).
 - Controls: the PC keyboard is the machine's (F10 menu, F11 fullscreen; Esc is Colourspace's preset key).
 - Tests: build\psychedelia.exe --headless --frames=N --music=logs\test120.wav --userdata=logs\ud --shot=F:x.bmp
   --joy=F:udlrf[:len] --key=F:<name>[:len] --set=music_mode=0 --lumalog=<file>. VICE runs ~3000 frames a second
@@ -521,8 +638,8 @@ Edit / Write tools: Python edit scripts in shell heredocs have turned "\n" in C+
     (Frame::light, synth8_main Pulsed) dims the picture to 45% and flashes it back on the beat or every 0.5 s,
     >= 0.45 s apart (<= 2.2/s), eased; B held and the music's drops ask for it directly. Runs on emulated frames.
   - src/flash_guard (both, after the pulse): counts the shown picture's transitions per area over the last second;
-    one that would pass 2.5 flashes is held back (blended toward the new picture only within 0.1 of the last
-    extreme).
+    one that would pass 2.5 flashes is held back (blended toward the new picture only within 0.08 of the last
+    extreme - a margin inside the 0.1 step, since 2026-12-11; tripatron has a copy for Colourspace ST).
   - After: 80 / 80 presets pass. SYNTH8_RAW_STROBE=1 = the program's own strobe (tests only).
 - Ideas: Colourspace B.atr's other contents, the VIC-20 / C16 Psychedelia, preset banks in Colourspace (Caps), a
   picture without the C64 border.
@@ -564,17 +681,28 @@ Edit / Write tools: Python edit scripts in shell heredocs have turned "\n" in C+
   readouts): left = the right stick (diagram, the four pushes in %, who drives it: YOU / MUSIC / NEUTRAL), every live
   setting with value, bar and neutral tick; right = preset, symmetry, shape / lightform, look / screen mode, style,
   fire, music mode, beat lamp, level / bass / treble, the last moment (play::GetView).
-- Music script (performer.cpp): sections from absolute loudness (music::Frame level / bass_level - the normalised
-  bands re-level within seconds): breakdown = 0.5 s average ~5 dB under the 8 s one for 2 s (sparser, smaller);
-  drop = back to the pre-breakdown level on a beat after >= 4 s of breakdown (one-shot + preset + symmetry); phrase
-  = 32 beats and >= 8 s since the last choice (preset; every second one also look / style / shape). Pulse / size
-  follow the energy unless the right stick is used. logs\drop.wav (breakdown 16-26 s) exercises it.
+- Music script (performer.cpp, on motion::Conductor since 2026-12-11): each section gets a settings shape for the
+  four pushes (neutral, rising - trails grow, pulsing at the top -, falling, pumping with the bar, slow trails,
+  small and slow, sparse, waves), by mood, never the last ones; full mode makes its choices at section starts: a
+  drop = one-shot + preset + symmetry, a new mood / breakdown = a preset + one more, otherwise one or two of preset
+  / symmetry / shape / look / style by mood (calm sections sometimes just go on); a peak flicks the symmetry on its
+  bars. The fire follows the section's rhythm (held: the beats hold it); the pulse push gives way under a rhythm.
+  Rush (cursor speed) full only in peaks / drops (0.3 in builds, 0.2 else) - a fast cursor spreads patterns thin.
+  Log: "music: <Mood> at frame N: <mood> (<why>), N beats, rhythm R, settings S, intensity, tempo"; "music: Screen
+  mode -> X". Colourspace's grey screens are its own presets (screen mode 6 with a grey colour set), steady.
+  logs\drop.wav (breakdown 16-26 s) exercises it.
 - Music motion (src/motion.cpp/.h; tripatron\src has an identical copy): ears - fullness 0..1 (loudness vs its own
   slowly falling peak, share of busy bands, beats per 4 s), isolation per beat (the whole-signal level's dip since
   the last beat: 6 dB = 0 .. 24 dB = 1), punch = strength x (0.3 + 0.7 isolation), accent = strength well above the
-  recent beats'. Hand - gestures orbit / figure eight / spiral / star / zigzag / roam, weighted by fullness band, a
-  new one after 16 beats + 6 s, on a band change held 2 s, at a breakdown (gentle) / drop (vigorous), or 20 s; size
-  0.07-0.33 screen widths and speed from the fullness. Strikes: isolated (isolation > 0.4, punch > ~0.45, >= 0.18 s
+  recent beats'. Conductor (2026-12-11) - a beat clock (median onset interval folded into 0.4-0.85 s, phase pulled
+  to onsets, ticks between them; tempo 0 after 8 s without onsets), moods calm / groove / build / peak / release /
+  breakdown (+ drop) from the slow energy, its trend and the breakdown detector (moved here from performer.cpp;
+  changes held 3-6 s, breakdown / drop at once), sections of 8-64 beats by mood starting on downbeats (why: start,
+  length, mood, breakdown, drop, time), intensity, and a paint rhythm per section (held, quarters, eighths,
+  off-beats, tresillo, gallop, breaths: 16-step masks over the bar -> Cue::gate). Recent / Pick: weighted choices
+  that avoid what was used lately. Hand - 13 gestures (orbit, figure eight, spiral, star, zigzag, roam, Lissajous,
+  epicycles, pendulum, bounce, hops - a jump on each beat, Pose::hop -, scribble, stillness) chosen per section by
+  mood, speed locked to the tempo, size 0.07-0.33 screen widths from the fullness. Strikes: isolated (isolation > 0.4, punch > ~0.45, >= 0.18 s
   apart) or an accent in full music (1.2-2 s apart): a straight line from the cursor, 0.1-0.5 widths by punch +
   fullness. performer.cpp steers the digital stick toward the Hand's point using the real cursor from RAM
   (play::ReadCursor); a strike holds its direction until the cursor has gone its length. Vigour (Out::rush) =

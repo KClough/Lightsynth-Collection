@@ -1,4 +1,4 @@
-"""Compiles src/shaders/*.frag.hlsl (pixel shaders) and *.comp.hlsl (compute shaders) to DXIL with the Windows SDK's
+"""Compiles src/shaders/*.frag.hlsl (pixel shaders), *.vert.hlsl (vertex shaders) and *.comp.hlsl (compute shaders) to DXIL with the Windows SDK's
 dxc and writes src/shaders/<name>.dxil.h (committed, so a normal build doesn't need dxc). Only DXIL: the SDK's dxc has
 no SPIR-V output, so the shaders run on the D3D12 GPU renderer (on Linux / Steam Deck under Proton that's vkd3d).
 Another dxc changes the bytes of untouched shaders: --only=<name>[,<name>] rebuilds just those.
@@ -30,13 +30,13 @@ def main():
     for hlsl in sorted(glob.glob(os.path.join(ROOT, 'src', 'shaders', '*.hlsl'))):
         base = os.path.basename(hlsl)
         kind = base.split('.')[-2]
-        if kind not in ('frag', 'comp'):
+        if kind not in ('frag', 'comp', 'vert'):
             continue
         name = base[:-len('.' + kind + '.hlsl')]
         if ONLY and name not in ONLY:
             continue
         out = hlsl[:-len('.hlsl')] + '.dxil'
-        profile = 'ps_6_0' if kind == 'frag' else 'cs_6_0'
+        profile = {'frag': 'ps_6_0', 'comp': 'cs_6_0', 'vert': 'vs_6_0'}[kind]
         # compute shaders: IEEE-strict (no fused multiply-adds), so VLM-2's replay rounds as the CPU's does
         strict = ['-Gis'] if kind == 'comp' else []
         subprocess.run([dxc, '-T', profile, '-E', 'main', '-O3'] + strict + ['-Fo', out, hlsl], check=True)

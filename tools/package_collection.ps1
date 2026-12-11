@@ -15,6 +15,8 @@
 #   Trip-A-Tron\                    tripatron.exe (our fork, tripatron\build) + game\Trip-A-Tron\ (Private\Trip-A-Tron) +
 #                                   licenses\ (tripatron\licenses) + Extras\Trip-A-Tron manual.pdf (Private\manuals)
 #   Neon\                           neon\dist\Neon (our fork: neon\Tools\package_portable.ps1), without its logs
+#   Neon Rev\                       d3d9.dll (neonrev\build: the launcher puts it beside the user's own Gridrunner
+#                                   Revolution while Neon Rev runs) + licenses\
 #   licenses\                       ours (LICENSE.txt, MIT-0), THIRD-PARTY-NOTICES.txt (every part, its licence, the
 #                                   source), the launcher's SDL, miniaudio, C++/WinRT (each program has its own licenses\)
 #   README.txt                      tools\package_readme.txt
@@ -29,7 +31,7 @@
 #   dist\public\LightsynthCollection\ made fresh every time (no userdata kept, no seeded settings), Neon\game\ empty
 #   (no neon_core.xex), README without the "Don't share it" line, every file scanned for personal details, and
 #   dist\public\LightsynthCollection-<version>.zip. The local copy (dist\LightsynthCollection) is not touched.
-param([switch]$SkipBuild, [switch]$Public, [string]$Version = "1.1")
+param([switch]$SkipBuild, [switch]$Public, [string]$Version = "2.0")
 
 $ErrorActionPreference = "Stop"
 $repo = Split-Path -Parent $PSScriptRoot
@@ -42,7 +44,8 @@ $seed = Join-Path $repo "Private\seed"
 
 if (-not $SkipBuild) {
     foreach ($b in @(@("$repo\build.bat", "$build\package_build.log"),
-                     @("$repo\tripatron\build.bat", "$repo\tripatron\build\package_build.log"))) {
+                     @("$repo\tripatron\build.bat", "$repo\tripatron\build\package_build.log"),
+                     @("$repo\neonrev\build.bat", "$repo\neonrev\build\package_build.log"))) {
         New-Item -ItemType Directory -Force (Split-Path $b[1]) | Out-Null
         cmd /c "`"$($b[0])`" > `"$($b[1])`" 2>&1"
         if ($LASTEXITCODE -ne 0 -or (Select-String -Path $b[1] -Pattern "FAILED|error:" -CaseSensitive -Quiet)) {
@@ -67,7 +70,7 @@ function Clear-Except([string]$dir, [string[]]$keep) {
     Get-ChildItem -LiteralPath $dir -Force | Where-Object { $keep -notcontains $_.Name } |
         Remove-Item -Recurse -Force
 }
-$programs = @("Psychedelia", "Colourspace", "Virtual Light Machine", "VLM-2", "Trip-A-Tron", "Neon")
+$programs = @("Psychedelia", "Colourspace", "Virtual Light Machine", "VLM-2", "Trip-A-Tron", "Neon", "Neon Rev")
 New-Item -ItemType Directory -Force $dist | Out-Null
 Clear-Except $dist (@("userdata") + $programs)
 foreach ($p in $programs) { Clear-Except (Join-Path $dist $p) @("userdata") }
@@ -105,8 +108,7 @@ $ours = @(
                 "$repo\licenses\mingw-w64-winpthreads-COPYING.txt" = "mingw-w64-winpthreads-COPYING.txt" } },
     @{ dir = "Virtual Light Machine"; files = @("vlm.exe");
        disk = "$repo\VirtualLightMachine.jag"; system = $false;
-       lic = @{ "$repo\third_party\virtualjaguar\LICENSE" = "VIRTUAL-JAGUAR-GPL-3.txt";
-                "$repo\third_party\virtualjaguar\deps\libchdr\LICENSE.txt" = "libchdr-LICENSE.txt" } }
+       lic = @{} }   # (native: no emulator inside since 2026-12-08)
 )
 # Every folder of ours also gets our licence and the collection's notices (licenses\THIRD-PARTY-NOTICES.txt: what
 # each program contains, under which licence, and where the source is).
@@ -138,6 +140,12 @@ Copy-Item (Need "$repo\third_party\miniaudio\LICENSE") (Join-Path $l "miniaudio.
 Copy-Item (Need "$repo\licenses\VLM2-Nuon-MIT.txt") $l
 Copy-Item (Need "$repo\licenses\miniz-LICENSE.txt") $l
 
+# Neon Rev: our d3d9.dll only (neonrev\build); nothing of the game is ever packaged.
+$nr = New-Item -ItemType Directory -Force (Join-Path $dist "Neon Rev")
+Copy-Item (Need "$repo\neonrev\build\d3d9.dll") $nr
+$l = New-Item -ItemType Directory -Force (Join-Path $nr "licenses")
+foreach ($k in $common.Keys) { Copy-Item (Need $k) (Join-Path $l $common[$k]) }
+
 $art = New-Item -ItemType Directory -Force (Join-Path $dist "art")
 Copy-Item (Join-Path $repo "Art\panels\*.png") $art
 # Steam library art for "Add to Steam" (the launcher's settings menu / key S; tools/steam_art.py -> Art\steam\)
@@ -150,7 +158,7 @@ Copy-Item (Join-Path $repo "Art\steam\*.png") $sart
 # the manuals the launcher shows (Y): Colourspace's (its disk B) and Neon's from Private\manuals\, Trip-A-Tron's
 # MANUAL.TXT (Piku's transcription) from its disk folder
 $man = New-Item -ItemType Directory -Force (Join-Path $dist "manuals")
-Copy-Item (Need "$repo\Private\manuals\csp.txt"), (Need "$repo\Private\manuals\neon.txt") $man
+Copy-Item (Need "$repo\Private\manuals\csp.txt"), (Need "$repo\Private\manuals\neon.txt"), (Need "$repo\Private\manuals\cst.txt") $man
 Copy-Item (Need "$repo\Private\Trip-A-Tron\MANUAL.TXT") (Join-Path $man "trip.txt")
 New-Item -ItemType Directory -Force (Join-Path $dist "userdata") | Out-Null
 $lic = New-Item -ItemType Directory -Force (Join-Path $dist "licenses")   # the launcher's (each program has its own)
@@ -168,6 +176,9 @@ $trip = New-Item -ItemType Directory -Force (Join-Path $dist "Trip-A-Tron")
 Copy-Item (Need $tripExe) $trip
 New-Item -ItemType Directory -Force (Join-Path $trip "game") | Out-Null
 Copy-Item -Recurse (Need "$repo\Private\Trip-A-Tron") (Join-Path $trip "game")
+# Colourspace ST (tripatron.exe --program=YAK.PRG): Llamasoft's 1991 shareware disk, as it is
+$cstDisk = New-Item -ItemType Directory -Force (Join-Path $trip "game\Colourspace ST")
+Copy-Item (Need "$repo\Private\colour_space_llamasoft.msa") $cstDisk
 Copy-Item -Recurse (Need "$repo\tripatron\licenses") $trip
 Copy-Item (Need "$repo\LICENSE") (Join-Path $trip "licenses\LICENSE.txt")   # (our code: MIT-0)
 New-Item -ItemType Directory -Force (Join-Path $trip "Extras") | Out-Null
@@ -199,7 +210,8 @@ if (-not (Test-Path $neonUser)) {
 # what the launcher needs, checked
 foreach ($p in "LightsynthCollection.exe", "Psychedelia\psychedelia.exe", "Colourspace\colourspace.exe",
                "Virtual Light Machine\vlm.exe", "VLM-2\vlm2.exe", "Trip-A-Tron\tripatron.exe", "Trip-A-Tron\game\Trip-A-Tron\TRIP1.TOS",
-               "Neon\neon.exe", "art\vlm.png", "art\vlm2.png") {
+               "Trip-A-Tron\game\Colourspace ST\colour_space_llamasoft.msa", "art\cst.png", "manuals\cst.txt",
+               "Neon\neon.exe", "Neon Rev\d3d9.dll", "art\vlm.png", "art\vlm2.png", "art\nrev.png") {
     Need (Join-Path $dist $p) | Out-Null
 }
 $mb = [math]::Round(((Get-ChildItem -Recurse -File $dist | Measure-Object Length -Sum).Sum) / 1MB, 1)

@@ -34,11 +34,25 @@ target_include_directories(lscommon PUBLIC src third_party/miniaudio)
 target_link_libraries(lscommon PUBLIC SDL3::SDL3-static)
 target_compile_definitions(lscommon PUBLIC _CRT_SECURE_NO_WARNINGS _USE_MATH_DEFINES)
 
-# Virtual Light Machine (Jaguar CD, 1995).
-add_executable(vlm WIN32 src/vlm_main.cpp src/vlm_menu.cpp src/vlm_cart.cpp src/vlm_fx.cpp src/host.cpp res/vlm.rc)
-target_link_libraries(vlm PRIVATE vj_core lscommon)
+# Virtual Light Machine (Jaguar CD, 1995), native: our own code for the Jaguar's work (vlm_engine), VLM's core read
+# from VirtualLightMachine.jag at start. vlm.exe is ours alone (no emulator).
+add_library(vlmnative STATIC src/vlm_cart.cpp src/vlm_beta.cpp src/vlm_params.cpp src/vlm_audio.cpp src/vlm_alpha.cpp
+            src/vlm_delta.cpp src/vlm_sigma.cpp src/vlm_epsilon.cpp src/vlm_theta.cpp src/vlm_gamma.cpp src/vlm_fft.cpp
+            src/vlm_machine.cpp src/vlm_picture.cpp src/vlm_pad.cpp src/vlm_engine.cpp src/vlm_blit.cpp src/vlm_frame.cpp)
+target_include_directories(vlmnative PUBLIC src)
+target_compile_definitions(vlmnative PUBLIC _CRT_SECURE_NO_WARNINGS _USE_MATH_DEFINES)
+add_executable(vlm WIN32 src/vlm_main.cpp src/vlm_menu.cpp src/vlm_fx.cpp res/vlm.rc)
+target_link_libraries(vlm PRIVATE vlmnative lscommon)
 if(WIN32)
-  target_link_libraries(vlm PRIVATE ws2_32 iphlpapi winmm)
+  target_link_libraries(vlm PRIVATE winmm)
+endif()
+# vlmcheck.exe (a test tool, never shipped; GPL-3 as a whole): the same program + VLM on the Virtual Jaguar core
+# (--engine=emulated) and every check of the native engine against it (VLM_BLITCHECK, VLM_PICCHECK, VLM_PADCHECK ...).
+add_executable(vlmcheck WIN32 src/vlm_main.cpp src/vlm_menu.cpp src/vlm_fx.cpp src/vlm_blitcheck.cpp src/host.cpp res/vlm.rc)
+target_compile_definitions(vlmcheck PRIVATE VLM_WITH_EMULATOR)
+target_link_libraries(vlmcheck PRIVATE vlmnative vj_core lscommon)
+if(WIN32)
+  target_link_libraries(vlmcheck PRIVATE ws2_32 iphlpapi winmm)
 endif()
 
 # The 8-bit light synths (src/synth8_main.cpp): one program, named per title (psychedelia.exe, colourspace.exe: the

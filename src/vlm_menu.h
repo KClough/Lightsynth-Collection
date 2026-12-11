@@ -21,9 +21,11 @@ struct Commands {
   bool random = false;
   bool toggle_auto = false;
   float rx = 0, ry = 0;  // the right stick, -1..1 (ry up = +1): CRT++'s trails (vlm_main.cpp, crt.h Live)
+  bool interact = false; // the left stick or A / B / C used: VLM mode on (vlm_main.cpp)
 };
-// Pad: d-pad / left stick left-right = effect, up-down = bank (repeating while held), bound buttons (defaults:
-// A B X = Jaguar A B C, Y random, LB / RB effect, Start auto change). Keys: arrows, R random, Space auto change,
+// Pad: d-pad left-right = effect, up-down = bank (repeating while held); the left stick = the Jaguar d-pad (VLM's
+// interactor in VLM mode); bound buttons (defaults: A B X = Jaguar A B C, Y random, LB / RB effect, Start auto
+// change). Keys: arrows, R random, Space auto change,
 // Z X C = Jaguar A B C, the number row = the keypad.
 Commands Read(SDL_Gamepad* pad, const bool* keys, uint64_t now_ns);
 

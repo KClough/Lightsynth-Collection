@@ -3,21 +3,24 @@ Lightsynth Collection - licences, third-party notices and source
 
 OUR CODE
 --------
-The launcher (LightsynthCollection.exe), psychedelia.exe, colourspace.exe, vlm.exe, vlm2.exe and the tools are this
-project's own code, under the MIT No Attribution licence (LICENSE.txt in this folder: anyone may use it, no conditions).
+The launcher (LightsynthCollection.exe), psychedelia.exe, colourspace.exe, vlm.exe, vlm2.exe, Neon Rev's d3d9.dll
+and the tools are this project's own code, under the MIT No Attribution licence (LICENSE.txt in this folder: anyone
+may use it, no conditions).
 Trip-A-Tron (Trip-A-Tron\) and Neon (Neon\) are this project's forks of our earlier projects, each with its own
 notices in its folder's licenses\.
 
-The programs contain or load the third-party software below. vlm.exe links Virtual Jaguar (GPL-3) into itself, so
-vlm.exe as a whole is distributed under the GPL version 3. The two emulator cores (vice_x64_libretro.dll,
-atari800_libretro.dll) are GPL-2 programs of their own, loaded by psychedelia.exe and colourspace.exe.
+The programs contain or load the third-party software below. The two emulator cores (vice_x64_libretro.dll,
+atari800_libretro.dll) are GPL-2 programs of their own, loaded by psychedelia.exe and colourspace.exe. vlm.exe runs
+the VLM natively in our own code and contains no emulator.
 
 SOURCE
 ------
 Everything is in this project's repository (https://github.com/jedeyesniv-art/Lightsynth-Collection):
 
   src\, tools\, res\              our programs
-  third_party\virtualjaguar\      Virtual Jaguar (GPL-3) with our changes (its LLAMASOFT-NOTES.txt lists them)
+  third_party\virtualjaguar\      Virtual Jaguar (GPL-3) with our changes (its LLAMASOFT-NOTES.txt lists them): the
+                                  reference our native VLM is checked against (vlmcheck.exe, a test tool built from
+                                  the repository, not part of the collection)
   tools\build_cores.sh            builds the two cores, unmodified, from these upstream commits:
                                     VICE (libretro)     https://github.com/libretro/vice-libretro at 76cde0b
                                     Atari800 (libretro) https://github.com/libretro/libretro-atari800 at 4e7fbc7
@@ -36,12 +39,8 @@ THIRD-PARTY SOFTWARE
    Attribution, at your choice (miniaudio.txt). Listening to the PC's sound; in the launcher, psychedelia.exe,
    colourspace.exe, vlm.exe and vlm2.exe.
 
-3. Virtual Jaguar (libretro/virtualjaguar-libretro) - https://github.com/libretro/virtualjaguar-libretro - GNU
-   General Public License version 3 (VIRTUAL-JAGUAR-GPL-3.txt). Linked into vlm.exe, with our changes. It includes:
-   - libretro-common and libretro.h - The RetroArch team - MIT licence (the notice is in the source files)
-   - libchdr - Romain Tisserand - BSD 3-Clause (libchdr-LICENSE.txt), with
-     zstd 1.5.7 (Meta Platforms - BSD), miniz 3.1 (public domain / Unlicense) and the LZMA SDK 25.01 (Igor Pavlov -
-     public domain)
+3. (No longer in the collection's programs: Virtual Jaguar, GPL-3, was linked into vlm.exe up to version 1.1; vlm.exe
+   is now native. It stays in the repository as the test reference - see SOURCE above.)
 
 4. VICE (libretro/vice-libretro) - the Commodore 64 for Psychedelia - GNU GPL version 2 or later (VICE-GPL-2.txt).
    vice_x64_libretro.dll in Psychedelia\.
@@ -69,16 +68,20 @@ THIRD-PARTY SOFTWARE
 
 THE LIGHT SYNTHS THEMSELVES
 ---------------------------
-Psychedelia (1984), Colourspace (1985) and Trip-A-Tron (1988): (c) Jeff Minter / Llamasoft. Colourspace for the
-Atari 8-bit was published by Antic. The Virtual Light Machine (1995): Jeff Minter, for Atari Corporation's Jaguar CD;
+Psychedelia (1984), Colourspace (1985), Colourspace ST (1986) and Trip-A-Tron (1988): (c) Jeff Minter / Llamasoft.
+Colourspace for the Atari 8-bit was published by Antic; Colourspace ST's disk is Llamasoft's 1991 shareware
+release, with its readme (SPACE.TXT) as it asks ("Please make sure this README file goes out with it too").
+The Virtual Light Machine (1995): Jeff Minter, for Atari Corporation's Jaguar CD;
 the image here (VirtualLightMachine.jag) is mwenge's build (github.com/mwenge/vlm). Neon (2005): Jeff Minter /
 Llamasoft. VLM-2 (2000): Jeff Minter, for VM Labs' Nuon; vlm2.exe is a new program that does what VLM-2 does, its
-effects read from the Samsung DVD-N501 firmware update that you supply - nothing of the firmware is included. They
+effects read from the Samsung DVD-N501 firmware update that you supply - nothing of the firmware is included.
+Gridrunner Revolution (2010): Jeff Minter / Llamasoft, on Steam; Neon Rev is a mod that runs inside your own copy
+and shows its Neon scenes - nothing of the game is included, and the game's files are left as they were. They
 are included with the blessing of Jeff Minter and Giles (Llamasoft), who want them preserved and played. mwenge's commented disassemblies of Psychedelia and Colourspace and his VLM
 reconstruction (the Llamasoft Source Code Project, https://mwenge.github.io/llamaSource/) made much of this project
 possible.
 
-Manuals: Colourspace's is Jeff's own (from Antic's disk B); Trip-A-Tron's was typed up by James "Piku" Grimwood in
+Manuals: Colourspace's is Jeff's own (from Antic's disk B); Colourspace ST's is its disk's SPACE.TXT; Trip-A-Tron's was typed up by James "Piku" Grimwood in
 2003; Neon's is Jeff's guide from minotaurproject.co.uk.
 
 The launcher's panels are made from the original packaging and from the programs' own pictures. The ALSO BY

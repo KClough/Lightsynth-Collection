@@ -38,9 +38,9 @@ Controls (controller / keyboard)
   LB (hold)              Q                      D-pad and sticks edit the preset's layers instead
   RB (hold)              E                      changes how layers are set up (depends on the preset)
   Start                  Enter                  reset layer parameters to the preset's defaults
-  Back                   Tab                    show / hide the readout (preset, music, fps, keys)
+  Back                   Tab / Esc              the settings menu (readout, music, picture, quit)
   Start + Back           Enter + Tab            quit
-                         Esc twice              quit
+                         F1                     show / hide the readout (preset, music, frames a second)
                          F11 or Alt+Enter       fullscreen on / off
                          O / Shift+O            choose music files / a music folder (see Music)
   More controllers can be connected: presets can give layers to controllers 2-4.
@@ -53,18 +53,18 @@ Options (on the command line or in a shortcut, e.g. neon.exe --fullscreen=true)
   --fullscreen=true                    start fullscreen
   --neon_preset=<n>                    start on preset n (0-99)
   --neon_preset_seconds=<s>            move to the next preset every s seconds
-  --resolution_scale=<1-7>             render scale (default: chosen from the display; 1 = the console's 720p)
+  --resolution_scale=<1-4>             render scale (default: chosen from the display; 1 = the console's 720p)
   --neon_fill_screen=false             keep the console's TV-safe border
   --neon_pad=0                         ignore controllers (Neon then plays by itself)
-  --neon_gpu_backend=vulkan|d3d12      graphics API (default: Direct3D 12)
   --log_file=neon.log                  write a log
 
 Files
-  neon.exe, *.dll      the program and its runtime (Visual C++ runtime included)
+  neon.exe             the program
+  *.dll                the Visual C++ runtime it uses
   game\neon_core.xex   the part of your dashboard file Neon uses (made from your dash.xex; see Setup)
-  userdata\            created on first run: the shader cache. Delete it to start fresh.
-  logs\                created on first run: the log of each run
+  userdata\            created on first run: the settings menu's choices (neon_settings.txt)
+  logs\                created on first run: the last run's log (neon.log) and the one before
   licenses\            third-party licences (start with THIRD-PARTY-NOTICES.txt)
 
 Requirements
-  64-bit Windows 10 or 11 with a Direct3D 12 (or Vulkan) GPU.
+  64-bit Windows 10 or 11 with a Direct3D 12 graphics card.

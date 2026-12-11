@@ -22,9 +22,9 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 PANELS = os.path.join(ROOT, 'Art', 'panels')
-ORDER = ['psy', 'csp', 'trip', 'vlm', 'vlm2', 'neon', 'show']   # the launcher's order (ALSO BY LLAMASOFT left out)
-ACCENT = {'psy': (102, 255, 128), 'csp': (255, 140, 51), 'trip': (255, 210, 60), 'vlm': (255, 120, 220),
-          'vlm2': (60, 220, 200), 'neon': (80, 200, 255), 'show': (217, 178, 255)}
+ORDER = ['psy', 'csp', 'cst', 'trip', 'vlm', 'vlm2', 'neon', 'nrev', 'show']   # the launcher's order (ALSO BY LLAMASOFT left out)
+ACCENT = {'psy': (102, 255, 128), 'csp': (255, 140, 51), 'cst': (255, 85, 95), 'trip': (255, 210, 60), 'vlm': (255, 120, 220),
+          'vlm2': (60, 220, 200), 'neon': (80, 200, 255), 'nrev': (190, 255, 70), 'show': (217, 178, 255)}
 CYAN = (120, 200, 255)
 
 
@@ -155,8 +155,8 @@ def capsule(out):
     w, h = 600, 900
     img = backdrop(w, h, ['psy', 'trip', 'neon'])
     bottom = title(img, w // 2, 60, 9)
-    cw, ch, gap = 156, 208, 14   # the seven panels in rows of 2, 3, 2 (centred), in the space under the title
-    rows = [2, 3, 2]
+    cw, ch, gap = 156, 208, 14   # the nine panels in rows of 3, in the space under the title
+    rows = [3, 3, 3]
     y0 = bottom + (h - bottom - (len(rows) * ch + (len(rows) - 1) * gap)) // 2
     i = 0
     for r, n in enumerate(rows):
@@ -172,26 +172,26 @@ def wide(out):
     img = backdrop(w, h, ORDER)
     bottom = title(img, w // 2, 26, 7)
     n = len(ORDER)
-    cw, ch, gap = 114, 152, 12
+    cw, ch, gap = 92, 123, 10   # (nine in a row)
     x0 = (w - n * cw - (n - 1) * gap) // 2
-    y0 = bottom + 40
+    y0 = bottom + (h - bottom - ch) // 2
     for i, gid in enumerate(ORDER):
         framed(img, gid, x0 + i * (cw + gap), y0, cw, ch)
     img.convert('RGB').save(os.path.join(out, 'wide_capsule_920x430.png'))
 
 
 def hero(out):
-    """The launcher's carousel as a banner: the seven panels, the middle one largest, reflections; no text."""
+    """The launcher's carousel as a banner: the nine panels, the middle one largest, reflections; no text."""
     w, h = 1920, 620
     img = backdrop(w, h, ORDER, dark=0.45)
     slots = []
     n = len(ORDER)
     for i, gid in enumerate(ORDER):
-        d = abs(i - (n - 1) / 2)          # 0 .. 3 (6 panels: 0.5 .. 2.5)
-        sc = 1.0 - d * 0.12
-        ch = int(400 * sc)
+        d = abs(i - (n - 1) / 2)          # 9 panels: 0 .. 4
+        sc = 1.0 - d * 0.1
+        ch = int(350 * sc)   # (all nine inside the 1920, overlapping their neighbours a little)
         cw = int(ch * 0.75)
-        cx = w / 2 + (i - (n - 1) / 2) * 300
+        cx = w / 2 + (i - (n - 1) / 2) * 205
         slots.append((d, gid, int(cx - cw / 2), int(250 - ch / 2 + 40), cw, ch))
     for d, gid, x, y, cw, ch in sorted(slots, reverse=True):
         reflection(img, gid, x, y, cw, ch)

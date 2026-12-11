@@ -90,6 +90,14 @@ class Machine {
   void TypeAhead(const std::string& text);
   // Mouse movement (ST mouse units, y down) and buttons (bit 0 right, bit 1 left, as the IKBD reports them).
   void MouseInput(int dx, int dy, uint8_t buttons);
+  // The IKBD's relative-mouse thresholds, set from outside (Colourspace ST asks for 0 / 101 through Initmous: y then
+  // moved only in bursts unless x moved too - fine with a real mouse, never quite still in x; not with a stick).
+  // Holds `bytes` back under the screen, out of every program's reach (before Start; 0 = none). The area:
+  // [ReservedBase(), Screen()).
+  void Reserve(uint32_t bytes) { reserved_ = (bytes + 255) & ~255u; }
+  uint32_t ReservedBase() const { return MemTop(); }
+  uint32_t ReservedSize() const { return reserved_; }
+  void SetMouseThreshold(int x, int y) { mouse_thr_x_ = x, mouse_thr_y_ = y; }
 
   // Bus (used by the CPU).
   uint32_t Read8(uint32_t a);
@@ -152,6 +160,8 @@ class Machine {
   // Shifter.
   void RenderLine(int y);
   uint32_t Screen() const { return ram_size_ - 0x8000; }  // TOS's screen at the top of RAM; programs below it
+  // The top of the memory programs get (_memtop, Malloc, Pexec): under the screen, less what is held back.
+  uint32_t MemTop() const { return Screen() - reserved_; }
 
   // TOS.
   bool Gemdos(uint32_t args, uint32_t* d0);
@@ -200,6 +210,7 @@ class Machine {
 
   std::vector<uint8_t> ram_ = std::vector<uint8_t>(kRamSize);
   uint32_t ram_size_ = kRamSize;
+  uint32_t reserved_ = 0;               // held back under the screen (Reserve; ours: Trip-A-Tron's music KML)
   int frame_bytes_ = 6;  // an exception's frame on the stack: SR + PC (68000)
   uint8_t vbase_lo_ = 0;   // $FF820D (written by Setscreen; the ST shows on 256-byte boundaries)
   struct HookEntry {

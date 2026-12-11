@@ -2690,6 +2690,11 @@ static int32_t GPUIdleLoopProbe(int32_t cycles, uint32_t head, uint32_t jrAddr)
 
 // Main GPU execution core
 
+/* Host hook (llamasoft-vlm): called before the GPU runs the instruction at any of these addresses (tests: the
+ * native VLM's oracles). Unused entries 0. While set, the idle-loop skip is off. */
+void (*vjHostGpuHook)(uint32_t pc) = NULL;
+uint32_t vjHostGpuHookPc[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+
 void GPUExec(int32_t cycles)
 {
    /* Slice-invariant settings, cached in locals for the exec loop (issue
@@ -2709,6 +2714,7 @@ void GPUExec(int32_t cycles)
    uint32_t riscScale;
    int      idleSkipActive;
    int      gdbArmedSlice;
+   int      hostHookSlice;
 #ifdef VJ_TRACE
    int      busyArmedSlice;   /* gpu_busy_* census, cached like gdbArmedSlice */
 #endif
@@ -2806,6 +2812,9 @@ void GPUExec(int32_t cycles)
     * loop runs between retro_run() calls -- so refreshing after it is
     * sufficient. */
    gdbArmedSlice = gdbArmedGPU;
+   hostHookSlice = vjHostGpuHook != NULL;
+   if (hostHookSlice)
+      idleSkipActive = 0;   /* (the skip would run past a hooked address) */
    gpu_ldx_slot  = NULL;
 #ifdef VJ_TRACE
    busyArmedSlice = gpu_busy_armed;
@@ -2839,6 +2848,10 @@ void GPUExec(int32_t cycles)
          gdbArmedSlice = gdbArmedGPU;
       }
 #endif
+      if (hostHookSlice && (gpu_pc == vjHostGpuHookPc[0] || gpu_pc == vjHostGpuHookPc[1] || gpu_pc == vjHostGpuHookPc[4]
+                            || gpu_pc == vjHostGpuHookPc[5] || gpu_pc == vjHostGpuHookPc[6] || gpu_pc == vjHostGpuHookPc[7]
+                            || gpu_pc == vjHostGpuHookPc[2] || gpu_pc == vjHostGpuHookPc[3]))
+         vjHostGpuHook(gpu_pc);
 
       pcThis = gpu_pc;
 

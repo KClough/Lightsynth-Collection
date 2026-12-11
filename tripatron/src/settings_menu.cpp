@@ -24,7 +24,8 @@ std::function<bool(int, savestate::Info*)> g_state_peek;
 enum class Kind { kToggle, kSlider, kChoice, kInfo };  // kInfo: a line to read (choices[0])
 
 struct Item {
-  const char* section;  // "tripatron" (settings) or "tripkeys" (the controls, to read)
+  const char* section;  // "tripatron" (settings), "tripkeys" (the controls, to read); Colourspace ST: "cspkeys"
+                        // (its pad: cspace.cpp), "cspboard" (its own keys: SPACE.TXT)
   const char* label;
   const char* key;
   Kind kind;
@@ -104,6 +105,44 @@ const std::vector<Item>& Items() {
       {"tripkeys", "PANEL: {Y}", "", Kind::kInfo, 0, 0, 1, 1, {"ESC"},
        "Puts the panel away; leaves the keyboard-driven screens (KML editor, Starfield edit)."},
 
+      // Colourspace ST (cspace.cpp; keep alike)
+      {"csp", "REACT TO MUSIC", "cst_music", Kind::kChoice, 2, 0, 2, 1, {"OFF", "PULSE", "FULL"},
+       "Follows whatever the PC is playing ({START}): the light moves and paints with it; full also changes presets, palettes, shapes and symmetry."},
+      {"cspkeys", "LEFT STICK", "", Kind::kInfo, 0, 0, 1, 1, {"MOVE THE LIGHT"}},
+      {"cspkeys", "RIGHT STICK", "", Kind::kInfo, 0, 0, 1, 1, {"PLACE THE LIGHT"}},
+      {"cspkeys", "{RT}", "", Kind::kInfo, 0, 0, 1, 1, {"PAINT"}},
+      {"cspkeys", "{R3}", "", Kind::kInfo, 0, 0, 1, 1, {"LATCH PAINTING"}},
+      {"cspkeys", "{LB} / {RB}", "", Kind::kInfo, 0, 0, 1, 1, {"STEP PRESET"}},
+      {"cspkeys", "D-PAD UP / DOWN", "", Kind::kInfo, 0, 0, 1, 1, {"STEP SYMMETRY"}},
+      {"cspkeys", "D-PAD LEFT / RIGHT", "", Kind::kInfo, 0, 0, 1, 1, {"STEP SHAPE"}},
+      {"cspkeys", "{A}", "", Kind::kInfo, 0, 0, 1, 1, {"SURPRISE ME"}},
+      {"cspkeys", "{B}", "", Kind::kInfo, 0, 0, 1, 1, {"STROBE"}},
+      {"cspkeys", "{X}", "", Kind::kInfo, 0, 0, 1, 1, {"EXTRA SYMMETRY"}},
+      {"cspkeys", "{Y}", "", Kind::kInfo, 0, 0, 1, 1, {"NEXT PALETTE"}},
+      {"cspkeys", "{LT}", "", Kind::kInfo, 0, 0, 1, 1, {"PICTURE ON / OFF"}},
+      {"cspkeys", "{START}", "", Kind::kInfo, 0, 0, 1, 1, {"MUSIC MODE"}},
+      {"cspkeys", "{L3}", "", Kind::kInfo, 0, 0, 1, 1, {"STARFIELD ON / OFF"}},
+      {"cspkeys", "{BACK}", "", Kind::kInfo, 0, 0, 1, 1, {"SETTINGS"}},
+      {"cspboard", "MOUSE", "", Kind::kInfo, 0, 0, 1, 1, {"LIGHT"}},
+      {"cspboard", "LEFT BUTTON", "", Kind::kInfo, 0, 0, 1, 1, {"PAINT"}},
+      {"cspboard", "{Z X C V B N}", "", Kind::kInfo, 0, 0, 1, 1, {"SYMMETRY"}},
+      {"cspboard", "{W}", "", Kind::kInfo, 0, 0, 1, 1, {"EXTRA SYMMETRY"}},
+      {"cspboard", "{A S D F G H J K}", "", Kind::kInfo, 0, 0, 1, 1, {"SHAPES"}},
+      {"cspboard", "{L E R}", "", Kind::kInfo, 0, 0, 1, 1, {"EXTRA MODES"}},
+      {"cspboard", "{F1-F10}, 1-0", "", Kind::kInfo, 0, 0, 1, 1, {"PRESETS"}},
+      {"cspboard", "KEYPAD 1-9", "", Kind::kInfo, 0, 0, 1, 1, {"PALETTES"}},
+      {"cspboard", "{;}", "", Kind::kInfo, 0, 0, 1, 1, {"STARFIELD"}},
+      {"cspboard", "{'}", "", Kind::kInfo, 0, 0, 1, 1, {"STREAKS"}},
+      {"cspboard", "DELETE", "", Kind::kInfo, 0, 0, 1, 1, {"STAR MODE"}},
+      {"cspboard", "{#}", "", Kind::kInfo, 0, 0, 1, 1, {"STAR SYMMETRY"}},
+      {"cspboard", "INSERT", "", Kind::kInfo, 0, 0, 1, 1, {"GRAVITY"}},
+      {"cspboard", "BACKSPACE", "", Kind::kInfo, 0, 0, 1, 1, {"PIXEL SIZE"}},
+      {"cspboard", "{Q}", "", Kind::kInfo, 0, 0, 1, 1, {"STROBE (SOFT)"}},
+      {"cspboard", "{T}", "", Kind::kInfo, 0, 0, 1, 1, {"STROBE ON / OFF"}},
+      {"cspboard", "{[}", "", Kind::kInfo, 0, 0, 1, 1, {"BACKGROUND"}},
+      {"cspboard", "{]}", "", Kind::kInfo, 0, 0, 1, 1, {"FOREGROUND"}},
+      {"cspboard", "UNDO ( ) - + _", "", Kind::kInfo, 0, 0, 1, 1, {"DISK: AVOID"}},
+
   };
   return items;
 }
@@ -129,7 +168,9 @@ std::string Sentence(const std::string& s) {
 }
 
 void BuildLightsynthPage(const std::string& title) {
-  lsmenu::SetAccent(1.f, 210 / 255.f, 60 / 255.f);   // Trip-A-Tron's gold (the launcher's too)
+  const bool csp = title == "Colourspace ST";
+  if (csp) lsmenu::SetAccent(1.f, 85 / 255.f, 95 / 255.f);   // Colourspace ST's coral red (the launcher's too)
+  else lsmenu::SetAccent(1.f, 210 / 255.f, 60 / 255.f);   // Trip-A-Tron's gold (the launcher's too)
   lsmenu::SetPausedNote(true);
   lsmenu::Page p;
   p.Button("Resume", lsmenu::kClose, true);
@@ -155,15 +196,26 @@ void BuildLightsynthPage(const std::string& title) {
       }
     }
   };
-  p.Header("TRIP-A-TRON");
-  add_rows("tripatron");
-  p.Header("CONTROLS");
-  add_rows("tripkeys");
+  if (csp) {
+    p.Header("COLOURSPACE ST");
+    add_rows("csp");
+    p.Header("CONTROLS");
+    add_rows("cspkeys");
+    p.Header("KEYBOARD");
+    add_rows("cspboard");
+  } else {
+    p.Header("TRIP-A-TRON");
+    add_rows("tripatron");
+    p.Header("CONTROLS");
+    add_rows("tripkeys");
+  }
   p.Header("PICTURE");
   p.Button("Fullscreen", lsmenu::kToggleFullscreen);
   p.Choice("CRT look", "crt", {"0", "1", "2"}, {"Off", "CRT+", "CRT++"})->def_value = "2";
-  p.Header("SOUND");
-  p.Number("Volume", "volume", 0, 1, 0.05, "%.2f", 1);
+  if (!csp) {   // (Colourspace ST makes no sound)
+    p.Header("SOUND");
+    p.Number("Volume", "volume", 0, 1, 0.05, "%.2f", 1);
+  }
   if (g_state_peek) {
     p.Header("SAVE STATES");
     p.Choice("Slot", "state_slot", {"0", "1", "2", "3"}, {"1", "2", "3", "4"});

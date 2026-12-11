@@ -4,11 +4,14 @@
 #include <cstdint>
 #include <random>
 
-extern "C" uint8_t jagMemSpace[];   // the Jaguar's address space, big-endian (Virtual Jaguar)
+#ifdef VLM_WITH_EMULATOR
+extern "C" uint8_t jagMemSpace[];   // the Jaguar's address space, big-endian (Virtual Jaguar; vlmcheck.exe only)
+#endif
 
 namespace vlm_fx {
 namespace {
 
+#ifdef VLM_WITH_EMULATOR
 constexpr uint32_t kImatrix = 0x1AF068;   // word: bank, 0-based
 constexpr uint32_t kSkid = 0x1AF05E;      // word: effect, 1-9
 constexpr uint32_t kAction = 0x1AE524;    // long: routine to run on the next frame (0 = none)
@@ -24,6 +27,7 @@ void W32(uint32_t a, uint32_t v) {
   W16(a, uint16_t(v >> 16));
   W16(a + 2, uint16_t(v));
 }
+#endif
 
 // Names (2026-11-24). VLM never had any - the CD player showed
 // "bank-effect" only (Jaguar CD manual p12) - so these are ours, from how each one looks playing a 120 bpm track
@@ -57,6 +61,7 @@ Choice FromIndex(int i) { return Choice{i / kEffects, i % kEffects + 1}; }
 
 }  // namespace
 
+#ifdef VLM_WITH_EMULATOR
 Choice Current() {
   Choice c{R16(kImatrix), R16(kSkid)};
   if (c.bank < 0 || c.bank >= kBanks) c.bank = 0;
@@ -71,6 +76,7 @@ bool Select(Choice c) {
   W32(kAction, kGm);
   return true;
 }
+#endif
 
 std::string Name(Choice c) {
   return std::to_string(c.bank + 1) + "-" + std::to_string(c.effect) + "  " + kNames[c.bank][c.effect - 1];

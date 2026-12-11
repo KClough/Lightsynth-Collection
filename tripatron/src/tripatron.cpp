@@ -186,14 +186,17 @@ int g_pulse = 0, g_beats = 0;           // frames of generation left from the la
 uint64_t g_manual_until = 0;            // the player chose something: no automatic changes until then
 motion::Ears g_ears;                    // the light's gestures (motion.h; ST pixels are ~0.92 wide: 320 x 200 seen
 motion::Hand g_hand(1.5, 1992);         // as ~1.5 : 1)
+motion::Conductor g_conductor{1992};
 
 uint16_t Get16(st::Machine& m, uint32_t a) { return uint16_t(m.Ram()[a] << 8 | m.Ram()[a + 1]); }
 void Put16(st::Machine& m, uint32_t a, uint16_t v) { m.Ram()[a] = uint8_t(v >> 8), m.Ram()[a + 1] = uint8_t(v); }
 
 bool g_log_keys = false;  // scripted runs (a test pad seen): every key sent is logged
 
+double g_palette_tapped = -100;   // g_music_time of the last keypad palette key (KeepKml waits for its flash list)
 void TapKey(st::Machine* m, uint8_t code) {
   if (g_log_keys) LOG("trip key $%02X", code);
+  if ((code >= 0x63 && code <= 0x72) || code == 0x4A || code == 0x4E) g_palette_tapped = g_music_time;   // (keypad)
   m->KeyEvent(code, true);
   g_taps.push_back({code, 3});
 }
@@ -480,7 +483,10 @@ void DescribeCell(int cell) {
 }
 
 // ---- Our own KML (music_kml.h) in the loaded bank, and the scenes the music plays with it ----
-// The programs go into the bank's last slots (101..128) and the free space before its pointer table. To start
+// The programs' code sits in RAM the machine holds back under the screen (Machine::Reserve, kKmlReserve: out of
+// Trip-A-Tron's reach, untouched when a bank is loaded); the bank's last pointer slots (101..128) point at it (the
+// interpreter takes absolute addresses). (Until 2026-12-11 the code went into the bank's free space before its
+// pointer table: ~1100 words with DEMO2 loaded.) To start
 // "boot" (which puts the conductor on channel 8) a key is borrowed for a moment: Q's entry in the key table
 // points at boot while we tap Q, then gets its own program back (Trip ignores scancodes no ST key sends: $5F
 // did nothing). From then on we start programs by writing GY (channel) and GZ (program) - one a frame - and watch
@@ -488,14 +494,14 @@ void DescribeCell(int cell) {
 // back and booted again.
 constexpr int kOurFirst = 100;            // 0-based slot of our first program (KML number 101)
 constexpr uint8_t kBootKey = 0x10;        // Q, borrowed
-constexpr uint32_t kVariableAddresses = 0x3F4BA;   // TRIP.PRG text $2F3BA: a long per system variable
+constexpr uint32_t kVariableAddresses = 0x3F4BA;
+extern bool g_layers_on;   // our recipe's layers are running (the composer, below)   // TRIP.PRG text $2F3BA: a long per system variable
 
-bool g_layers_on = false;   // our scene's layers are running (the scenes, below)
 
 struct OurKml {
   bool compiled = false, failed = false, alive = false;
   bool booted_before = false;              // a reboot (a bank loaded stops every channel): the scene starts again
-  uint32_t code_offset = 0, no_room = 0;   // where ours go in the bank; the bank end we last had no room after
+  uint32_t no_room = 0;                    // 1: no memory held back for it (logged once)
   kml::Names names;
   std::vector<kml::Program> programs;
   std::vector<uint32_t> var_addr;          // system variables' addresses (by number)
@@ -506,6 +512,25 @@ struct OurKml {
   int last_gx = -1, gx_still = 1000;
   std::vector<std::pair<int, int>> queue;  // channel, KML number: for the conductor, one a frame
 } g_kml;
+
+// Guests: Jeff's own lasers and starfields from DEMO2.KML (the user's disk, read at start), copied after ours
+// into the bank's slots 72..100 (free in both demo banks: DEMO1 uses 1..70, DEMO2 1..66; checked at each
+// inject), each ROUTINE call renumbered. Kept: programs that start a starfield or set up a SillyScope laser,
+// calling at most program #6 (his starfield reset), with nothing that loads, strobes, starts channels or jumps.
+constexpr int kGuestFirst = 71;            // 0-based slot of the first guest (KML number 72)
+constexpr int kGuestSlots = kOurFirst - kGuestFirst;
+struct Guest {
+  int number = 0;                          // its KML number here
+  int jeff = 0;                            // its number in DEMO2 (the log, the recipe's name)
+  bool stars = false;                      // a starfield (else a laser)
+};
+struct Guests {
+  std::vector<uint8_t> bank;               // DEMO2.KML
+  bool built = false;
+  std::vector<std::vector<uint16_t>> code; // slot kGuestFirst + i
+  std::vector<Guest> list;
+  bool in_bank = false;                    // written with the last inject
+} g_guests;
 
 uint32_t Get32(st::Machine& m, uint32_t a) { return uint32_t(Get16(m, a)) << 16 | Get16(m, a + 2); }
 void Put32(st::Machine& m, uint32_t a, uint32_t v) { Put16(m, a, uint16_t(v >> 16)), Put16(m, a + 2, uint16_t(v)); }
@@ -536,6 +561,80 @@ bool OursInBank(st::Machine& m) {
 }
 
 // Compiles (once) and writes ours into the bank; false if it can't (logged once).
+// Picks the guests out of DEMO2.KML (once, with TRIP.PRG's command table). Logged.
+void BuildGuests(const kml::Names& names) {
+  Guests& g = g_guests;
+  g.built = true;
+  const std::vector<uint8_t>& b = g.bank;
+  if (b.size() < kml::kPointers + 4 * 129) return;
+  auto word = [&](size_t a) { return a + 1 < b.size() ? uint16_t(b[a] << 8 | b[a + 1]) : uint16_t(0xFFFF); };
+  auto program = [&](int i) {   // 0-based
+    std::vector<uint16_t> w;
+    size_t a = size_t(word(kml::kPointers + 4 * size_t(i)) << 16 | word(kml::kPointers + 4 * size_t(i) + 2));
+    while (a + 1 < b.size() && word(a) != 0xFFFF && w.size() < 4000) w.push_back(word(a)), a += 2;
+    return w;
+  };
+  auto command = [&](const std::string& n) {
+    for (size_t i = 0; i < names.commands.size(); ++i)
+      if (names.commands[i] == n) return int(i);
+    return -1;
+  };
+  const int routine = command("ROUTINE"), starfield = command("STARFIELD"), scope = command("SCOPE");
+  const int xwave = command("XWAVE"), laser = command("LASER");
+  std::vector<int> bad;
+  for (const char* n : {"MACRO_LOAD", "PARALLEL", "STROBE", "KILLALL", "JUMP_TO", "LOGICAL_SCREEN", "PICTURE",
+                        "SNAPSHOT", "RUN_SEQUENCER", "STOP_SEQUENCER", "DISPLAY_FRAME", "UNPACK", "SMART_BOMB_VSEQ",
+                        "LLAMA", "WAKE_UP", "SYNTH", "PALETTE"})
+    bad.push_back(command(n));
+  // A program's statements: false if it can't be read or has something we don't take. calls: ROUTINE numbers.
+  auto scan = [&](const std::vector<uint16_t>& w, bool* stars, bool* lasers, std::vector<std::pair<size_t, int>>* calls) {
+    *stars = *lasers = false;
+    bool has_scope = false;
+    for (size_t i = 0; i < w.size();) {
+      const int c = w[i];
+      if (c >= int(names.argc.size())) return false;
+      const int argc = names.argc[size_t(c)];
+      if (i + 1 + size_t(argc) > w.size()) return false;
+      if (std::find(bad.begin(), bad.end(), c) != bad.end()) return false;
+      if (c == routine) {
+        if (argc < 1 || w[i + 1] >= 0x4000) return false;   // (a constant program number only)
+        calls->push_back({i + 1, int(w[i + 1])});
+      }
+      if (c == starfield && argc >= 1 && w[i + 1] == 1) *stars = true;
+      if (c == scope) has_scope = true;
+      if ((c == xwave || c == laser) && has_scope) *lasers = true;
+      i += 1 + size_t(argc);
+    }
+    return true;
+  };
+  // #6 (his starfield reset) first, then the guests that call nothing else
+  std::vector<uint16_t> reset = program(5);
+  bool s0, l0;
+  std::vector<std::pair<size_t, int>> c0;
+  const bool have_reset = !reset.empty() && scan(reset, &s0, &l0, &c0) && c0.empty();
+  if (have_reset) g.code.push_back(reset);
+  const int reset_number = kGuestFirst + 1;   // (its KML number here)
+  for (int i = 0; i < 128 && int(g.code.size()) < kGuestSlots; ++i) {
+    if (i == 5) continue;
+    std::vector<uint16_t> w = program(i);
+    if (w.size() < 12) continue;
+    bool stars, lasers;
+    std::vector<std::pair<size_t, int>> calls;
+    if (!scan(w, &stars, &lasers, &calls) || !(stars || lasers)) continue;
+    bool ok = true;
+    for (auto& [at, n] : calls) {
+      if (n == 6 && have_reset) w[at] = uint16_t(reset_number);
+      else ok = false;
+    }
+    if (!ok) continue;
+    g.code.push_back(w);
+    g.list.push_back({kGuestFirst + int(g.code.size()), i + 1, stars});
+  }
+  int n_stars = 0;
+  for (const Guest& x : g.list) n_stars += x.stars;
+  LOG("music kml: guests from DEMO2.KML: %d starfields, %d lasers", n_stars, int(g.list.size()) - n_stars);
+}
+
 bool InjectKml(st::Machine& m) {
   const uint8_t* ram = m.Ram();
   if (!g_kml.compiled) {
@@ -550,29 +649,46 @@ bool InjectKml(st::Machine& m) {
     for (size_t i = 0; i < g_kml.names.variables.size(); ++i) g_kml.var_addr.push_back(Get32(m, kVariableAddresses + 4 * uint32_t(i)));
     size_t words = 0;
     for (const kml::Program& p : g_kml.programs) words += p.words.size() + 1;
-    g_kml.code_offset = (kml::kPointers - uint32_t(words) * 2 - 16) & ~3u;   // the top of the free space
-    LOG("music kml: %zu programs, %zu words (at bank +$%X)", g_kml.programs.size(), words, g_kml.code_offset);
-    if (kOurFirst + g_kml.programs.size() > 128 || words * 2 > 0x1000) {
+    LOG("music kml: %zu programs, %zu words (%u bytes held back for them)", g_kml.programs.size(), words, kKmlReserve);
+    if (kOurFirst + g_kml.programs.size() > 128 || words * 2 > kKmlReserve) {
       LOG("music kml: too big for the bank");
       g_kml.failed = true;
       return false;
     }
+    if (!g_guests.bank.empty()) BuildGuests(g_kml.names);
   }
   if (g_kml.failed) return false;
-  // Room? (the loaded bank's own programs must end before our code: DEMO1 ends at $82C, DEMO2 at $1630)
   const uint32_t bank = kml::kBank;
-  const uint32_t end = Get32(m, bank + kml::kPointers + 4 * 128) - bank;
-  if (end >= g_kml.code_offset) {
-    if (end != g_kml.no_room) LOG("music kml: the loaded bank reaches $%X - no room for ours", end);
-    g_kml.no_room = end;
+  if (m.ReservedSize() < kKmlReserve || m.ReservedBase() < 0x40000) {
+    if (!g_kml.no_room) LOG("music kml: no memory held back for it");
+    g_kml.no_room = 1;
     return false;
   }
-  uint32_t a = bank + g_kml.code_offset;
+  uint32_t a = m.ReservedBase();
   g_kml.code_addr = a;
   for (size_t i = 0; i < g_kml.programs.size(); ++i) {
     Put32(m, bank + kml::kPointers + 4 * uint32_t(kOurFirst + int(i)), a);
     for (uint16_t w : g_kml.programs[i].words) Put16(m, a, w), a += 2;
     Put16(m, a, 0xFFFF), a += 2;
+  }
+  // The guests, if their slots are free in the loaded bank (an empty program: $FFFF first) and there is room.
+  g_guests.in_bank = false;
+  if (!g_guests.code.empty()) {
+    size_t words = 0;
+    for (const auto& w : g_guests.code) words += w.size() + 1;
+    bool free = a + 2 * words <= m.ReservedBase() + kKmlReserve;
+    for (int i = kGuestFirst; free && i < kOurFirst; ++i)
+      free = Get16(m, Get32(m, bank + kml::kPointers + 4 * uint32_t(i))) == 0xFFFF;
+    if (free) {
+      for (size_t i = 0; i < g_guests.code.size(); ++i) {
+        Put32(m, bank + kml::kPointers + 4 * uint32_t(kGuestFirst + int(i)), a);
+        for (uint16_t w : g_guests.code[i]) Put16(m, a, w), a += 2;
+        Put16(m, a, 0xFFFF), a += 2;
+      }
+      g_guests.in_bank = true;
+    } else {
+      LOG("music kml: no free slots for the guests in this bank");
+    }
   }
   LOG("music kml: written at $%X..$%X", g_kml.code_addr, a);
   return true;
@@ -581,6 +697,7 @@ bool InjectKml(st::Machine& m) {
 void RunOurs(int channel, const char* name) {
   if (int n = OurNumber(name)) g_kml.queue.push_back({channel, n});
 }
+void RunNumber(int channel, int number) { g_kml.queue.push_back({channel, number}); }
 
 // Once a frame while performing with the music on: keeps ours in the bank and the conductor running, and hands it
 // the next queued program.
@@ -612,90 +729,356 @@ void KeepKml(st::Machine& m) {
     g_kml.restore = 8;
     ++g_kml.boot_tries, g_kml.wait = 0;
   }
-  if (g_kml.alive && !g_kml.queue.empty() && GetVar(m, "GZ") == 0) {
+  // A keypad palette's colour-0 flash list (up to ~3 s) freezes where it is if a PARALLEL starts a program meanwhile
+  // (a coloured background that stays): starts wait until it has run out.
+  const bool palette_flash = g_music_time - g_palette_tapped < 3.0 && g_music_time >= g_palette_tapped;
+  if (g_kml.alive && !g_kml.queue.empty() && GetVar(m, "GZ") == 0 && !palette_flash) {
     SetVar(m, "GY", g_kml.queue.front().first);
     SetVar(m, "GZ", g_kml.queue.front().second);
     if (g_log_keys || std::getenv("TRIP_KML_LOG"))
       LOG("music kml: channel %d <- %s", g_kml.queue.front().first,
-          g_kml.programs[size_t(g_kml.queue.front().second - kOurFirst - 1)].name.c_str());
+          g_kml.queue.front().second > kOurFirst
+              ? g_kml.programs[size_t(g_kml.queue.front().second - kOurFirst - 1)].name.c_str()
+              : ("JEFF'S #" + std::to_string(g_kml.queue.front().second)).c_str());
     g_kml.queue.erase(g_kml.queue.begin());
   }
 }
 
-// The scenes: which laser, starfield and plot stages play, and whether the light paints patterns (starfields and
-// patterns together overrun the ST's interrupts - the manual: "only very thin starfields").
-enum Laser { kNoLaser, kLissa, kPoly, kBloom, kLissaBloom, kPolyBloom };
-enum Stars { kNoStars, kWarp, kVortex, kRings, kHorizon };
-struct Scene {
-  const char* name;
-  Laser laser;
-  Stars stars;
-  bool paint;
-  uint8_t fx;           // FXENABLE bits (0x20 = post-symmetry only, the demos' panic setting)
-  double w[3];          // how likely in quiet / middling / full music
-  double percussive;    // extra weight when the beats stand out
+// ---- The composer (2026-12-11; was twelve fixed scenes): each section of the conductor's (motion.h) gets a recipe
+// of layers - a line layer (a laser of any two of the eight system waves, its figure morphing all the time; mystify
+// ribbons; a radar fan), a second trace (dots, or the laser's echo), a starfield (warp, vortex, beat rings, horizon,
+// bursts from the light, a slow drift), the light's patterns or not, and the plot stages - chosen by mood, never
+// what was used lately. A drop, a new mood or the start composes afresh; a section at its planned length evolves the
+// last recipe (one or two layers change), so the show develops rather than jumps. The laser's figure moves to a new
+// shape every bar or few (the composer morphs GM / GN / GO each frame); its size and colour speed follow the
+// intensity, its spin the mids, flipping on strong downbeats.
+enum LineLayer { kNoLine, kLaserAny, kQix, kFan, kLineKinds };
+enum Second { kNoSecond, kBloomDots, kEcho, kSecondKinds };
+enum Stars { kNoStars, kWarp, kVortex, kRings, kHorizon, kBurst, kDrift, kStarKinds };
+enum Shape { kPolyShape, kLissaShape, kSpiroShape, kShapeKinds };
+const char* const kLineNames[kLineKinds] = {"", "LASER", "MYSTIFY", "FAN"};
+const char* const kSecondNames[kSecondKinds] = {"", "DOTS", "ECHO"};
+const char* const kStarNames[kStarKinds] = {"", "WARP", "VORTEX", "BEAT RINGS", "HORIZON", "BURSTS", "DRIFT"};
+const char* const kStarProgs[kStarKinds] = {"STARS_OFF", "STARS_WARP", "STARS_VORTEX", "STARS_RINGS",
+                                            "STARS_HORIZON", "STARS_BURST", "STARS_DRIFT"};
+const char* const kShapeNames[kShapeKinds] = {"polygons", "Lissajous", "spirograph"};
+// The plot stages (FXENABLE bits: 0 pre-symmetry, 1 remap, 2 cube, 3 shear, 4 resize, 5 post-symmetry).
+const uint8_t kFxSets[] = {0x20, 0x21, 0x24, 0x28, 0x30, 0x25};
+const char* const kFxNames[] = {"", "pre-symmetry", "cube", "shear", "resize", "cube + pre-symmetry"};
+constexpr int kFxCount = int(sizeof(kFxSets));
+
+struct Recipe {
+  LineLayer line = kNoLine;
+  Second second = kNoSecond;
+  Stars stars = kNoStars;
+  bool paint = true;
+  int fx = 0;                  // index in kFxSets
+  int xw = 1, yw = 1, trail = 2;
+  bool dots = false;
+  Shape fam = kPolyShape;
+  int qm = 3, qn = 2;          // mystify's speeds
+  int guest_laser = 0, guest_stars = 0;   // Jeff's own (g_guests.list index + 1; 0 none)
+  bool Guest() const { return guest_laser || guest_stars; }
+  int Layers() const {
+    return (line != kNoLine) + (second != kNoSecond) + (stars != kNoStars) + paint + (guest_laser > 0) + (guest_stars > 0);
+  }
 };
-const Scene kScenes[] = {
-    {"PATTERNS", kNoLaser, kNoStars, true, 0x20, {3, 1, 0.5}, 0},
-    {"PATTERNS + LASER", kLissa, kNoStars, true, 0x20, {2, 2, 1}, 0},
-    {"PATTERNS + BLOOM", kBloom, kNoStars, true, 0x20, {1, 2, 1}, 0},
-    {"PATTERN CUBE", kNoLaser, kNoStars, true, 0x24, {0.5, 1, 1}, 0},
-    {"LASERS", kLissaBloom, kNoStars, false, 0x20, {2, 2, 1}, 0},
-    {"LASER STAR", kPolyBloom, kNoStars, false, 0x20, {1, 2, 2}, 1},
-    {"HORIZON", kNoLaser, kHorizon, false, 0x20, {2, 1, 0.5}, 0},
-    {"VORTEX", kNoLaser, kVortex, false, 0x20, {1, 2, 1}, 0},
-    {"WARP + LASER", kLissa, kWarp, false, 0x20, {0, 1, 3}, 0},
-    {"BEAT RINGS", kNoLaser, kRings, false, 0x20, {0.5, 1, 2}, 3},
-    {"BEAT RINGS + LASER STAR", kPoly, kRings, false, 0x20, {0, 1, 3}, 2},
-    {"VORTEX + BLOOM", kBloom, kVortex, false, 0x20, {0, 1, 2}, 0},
-};
-constexpr int kSceneCount = int(sizeof(kScenes) / sizeof(kScenes[0]));
-int g_scene = -1;
-double g_scene_time = 0, g_last_laser_sym = -100;
-int g_scene_beats = 0, g_band = -1, g_band_held = 0;
+Recipe g_rec;
+bool g_layers_on = false;
+int g_palette_due = -1;   // a palette the music chose, waiting for a quiet moment
+int g_recipes = 0;
+motion::Recent g_rec_line{1}, g_rec_stars{3}, g_rec_fx{3}, g_rec_waves{5}, g_rec_fam{2}, g_rec_change{2};
 float g_kick = 0;
 int g_beat_count = 0;
-
+// the laser's figure: now and where it is going (GM, GN, GO), the spin
+double g_gm = 64, g_gn = 64, g_go = 64, g_tm = 64, g_tn = 64, g_to = 64, g_spin = 2;
+int g_bars = 0, g_morph_every = 2;
+double g_last_laser_sym = -100;
 
 const uint8_t kLaserSyms[] = {0x01, 0x03, 0x05, 0x09, 0x0F, 0x55, 0xA5, 0xFF};
 // Lissajous sweeps (x : y) and polygon steps (256 / n: a circle in n steps; 96 = a star of 8 points...)
 const int kLissaSweeps[][2] = {{12, 16}, {8, 12}, {16, 24}, {5, 16}, {27, 6}, {9, 12}, {6, 9}, {20, 15}};
-const int kPolySteps[] = {85, 64, 51, 43, 96, 80, 112, 37};
+const int kPolySteps[] = {85, 64, 51, 43, 96, 80, 112, 37, 73, 57, 32, 121};
 
-void StartScene(st::Machine* m, int s, const char* why) {
-  const Scene& old = kScenes[g_scene < 0 ? 0 : g_scene];
-  const Scene& sc = kScenes[s];
-  const bool fresh = g_scene < 0 || !g_layers_on;
-  g_scene = s, g_scene_time = 0, g_scene_beats = 0, g_layers_on = true;
-  // lasers (channel 2, the bloom on 5)
-  const Laser l = sc.laser;
-  const bool main = l == kLissa || l == kPoly || l == kLissaBloom || l == kPolyBloom;
-  const bool bloom = l == kBloom || l == kLissaBloom || l == kPolyBloom;
-  if (main || bloom) {   // the lasers' symmetry (the pre-symmetry) first, while they are off
-    SetVar(*m, "GW", kLaserSyms[g_rng() % 8]);
-    RunOurs(6, "LASER_SYM");
+double Rnd() { return std::uniform_real_distribution<double>(0, 1)(g_rng); }
+
+std::string Describe(const Recipe& r) {
+  std::string s;
+  auto add = [&](const std::string& t) { s += (s.empty() ? "" : " + ") + t; };
+  if (r.line == kLaserAny)
+    add(std::string("LASER (waves ") + std::to_string(r.xw) + "/" + std::to_string(r.yw) + (r.dots ? " dots, " : ", ") +
+        kShapeNames[r.fam] + ")");
+  else if (r.line != kNoLine) add(kLineNames[r.line]);
+  if (r.second != kNoSecond) add(kSecondNames[r.second]);
+  if (r.stars != kNoStars) add(kStarNames[r.stars]);
+  if (r.guest_laser) add("JEFF'S LASER #" + std::to_string(g_guests.list[size_t(r.guest_laser - 1)].jeff));
+  if (r.guest_stars) add("JEFF'S STARFIELD #" + std::to_string(g_guests.list[size_t(r.guest_stars - 1)].jeff));
+  if (r.paint) add(std::string("PATTERNS") + (r.fx ? std::string(" (") + kFxNames[r.fx] + ")" : ""));
+  return s.empty() ? "NOTHING" : s;
+}
+
+// The figure's next shape in its family.
+void NewTarget(const Recipe& r) {
+  switch (r.fam) {
+    case kPolyShape: {
+      int s;
+      do s = kPolySteps[g_rng() % 12]; while (s == int(g_tm));
+      g_tm = g_tn = s, g_to = 64;
+      break;
+    }
+    case kLissaShape: {
+      const int* l = kLissaSweeps[g_rng() % 8];
+      static const int kOff[] = {0, 32, 64, 96};
+      g_tm = l[0], g_tn = l[1], g_to = kOff[g_rng() % 4];
+      break;
+    }
+    default:
+      g_tm = 4 + int(g_rng() % 36), g_tn = 4 + int(g_rng() % 36), g_to = int(g_rng() % 256);
+      break;
   }
-  if (main) {
-    const bool poly = l == kPoly || l == kPolyBloom;
-    const int* lissa = kLissaSweeps[g_rng() % 8];
-    SetVar(*m, "GM", poly ? kPolySteps[g_rng() % 8] : lissa[0]);
-    SetVar(*m, "GN", poly ? 0 : lissa[1]);
-    RunOurs(2, poly ? "LASER_POLY" : "LASER_LISSA");
-  } else if (fresh || old.laser != kNoLaser) {
-    RunOurs(2, "SCOPE_OFF");
+}
+
+// Each layer's kinds by mood.
+const double kLineW[motion::kMoods][kLineKinds] = {
+    // none laser mystify fan
+    {2, 2.5, 2, 0.7},   // calm
+    {1, 3, 2, 1},       // groove
+    {0.5, 3, 1.5, 1.2}, // build
+    {0.3, 3, 2, 1.2},   // peak
+    {1.5, 2.5, 2, 0.7}, // release
+    {3, 1.5, 1.5, 0.7}, // breakdown
+};
+const double kStarW[motion::kMoods][kStarKinds] = {
+    // none warp vortex rings horizon burst drift
+    {3, 0, 0.5, 0, 1.5, 0, 3},
+    {2, 1, 1.5, 1, 1, 1.5, 1},
+    {1, 2.5, 1.5, 1, 0.5, 2, 0},
+    {0.5, 2.5, 1.5, 2.5, 0.5, 2.5, 0},
+    {2, 0.5, 1.5, 0.5, 1.5, 0.5, 2},
+    {2, 0, 0.5, 0, 1, 0, 3},
+};
+const double kPaintChance[motion::kMoods] = {0.6, 0.55, 0.45, 0.45, 0.55, 0.6};
+// With the patterns on, only no starfield or the thin drift (starfields and patterns overrun the ST: the manual).
+const double kStarWithPaint[kStarKinds] = {3, 0, 0, 0, 0, 0, 1};
+
+template <int N>
+int PickFrom(const double (&w)[N], const motion::Recent& recent, int avoid = -1) {
+  double v[N];
+  for (int i = 0; i < N; ++i) v[i] = w[i] * recent.Weight(i) * (i == avoid ? 0.0 : 1.0);
+  const int p = motion::Pick(v, N, Rnd());
+  return p < 0 ? 0 : p;
+}
+
+void ChooseLine(Recipe& r, const motion::Cue& c) {
+  r.line = LineLayer(PickFrom(kLineW[c.mood], g_rec_line, r.line));
+  g_rec_line.Use(r.line);
+  if (r.line == kLaserAny) {   // its character: waves, lines or dots, trail, family
+    int key;
+    do r.xw = 1 + int(g_rng() % 8), r.yw = 1 + int(g_rng() % 8), key = r.xw * 8 + r.yw;
+    while (g_rec_waves.Weight(key) < 1 && g_rng() % 4);
+    g_rec_waves.Use(key);
+    r.dots = Rnd() < (c.mood == motion::kPeak ? 0.4 : 0.25);
+    r.trail = 1 + int(g_rng() % 4);
+    double fw[kShapeKinds] = {2, 2, 1.5};
+    r.fam = Shape(PickFrom(fw, g_rec_fam));
+    g_rec_fam.Use(r.fam);
+  } else if (r.line == kQix) {
+    r.qm = 1 + int(g_rng() % 6), r.qn = 1 + int(g_rng() % 6);
+    if (r.qm == r.qn) r.qn = r.qn % 6 + 1;
   }
-  if (bloom) RunOurs(5, "LASER_BLOOM");
-  else if (!fresh && (old.laser == kBloom || old.laser == kLissaBloom || old.laser == kPolyBloom)) RunOurs(5, "LASER2_OFF");
-  // starfield (channel 3)
-  static const char* const kStarProgs[] = {"STARS_OFF", "STARS_WARP", "STARS_VORTEX", "STARS_RINGS", "STARS_HORIZON"};
-  if (sc.stars != old.stars || fresh) RunOurs(3, kStarProgs[sc.stars]);
-  // plot stages (with a clear screen) when they change
-  if (sc.fx != old.fx || fresh) {
-    SetVar(*m, "GV", sc.fx);
+}
+void ChooseStars(Recipe& r, const motion::Cue& c) {
+  r.stars = Stars(PickFrom(r.paint ? kStarWithPaint : kStarW[c.mood], g_rec_stars, r.paint ? -1 : r.stars));
+  g_rec_stars.Use(r.stars);
+}
+void ChoosePaint(Recipe& r, const motion::Cue& c) {
+  const bool was = r.paint;
+  r.paint = Rnd() < kPaintChance[c.mood] || (!was && Rnd() < 0.5);   // (an evolution mostly turns them on)
+  if (r.paint && r.stars != kNoStars && r.stars != kDrift) r.stars = g_rng() % 3 ? kNoStars : kDrift;
+  static const double kFxW[kFxCount] = {4, 1.5, 1, 1, 1, 0.7};
+  r.fx = PickFrom(kFxW, g_rec_fx);
+  g_rec_fx.Use(r.fx);
+}
+void ChooseSecond(Recipe& r, const motion::Cue& c) {
+  double w[kSecondKinds] = {2, 1, r.line == kLaserAny ? 1.5 : 0};
+  if (c.mood == motion::kCalm || c.mood == motion::kBreakdown) w[0] += 2;
+  int s = motion::Pick(w, kSecondKinds, Rnd());
+  r.second = Second(s < 0 ? 0 : s);
+}
+
+// A guest spot: Jeff's laser (with the patterns, maybe), his starfield, or both; never one used lately.
+// (of the recipes composed afresh, not drops or breakdowns; TRIP_GUESTS=<0..1> for tests)
+const double kGuestChance = std::getenv("TRIP_GUESTS") ? std::atof(std::getenv("TRIP_GUESTS")) : 0.25;
+motion::Recent g_rec_guest{8};
+int PickGuest(bool stars) {
+  std::vector<double> w;
+  for (const Guest& g : g_guests.list) w.push_back(g.stars == stars ? g_rec_guest.Weight(g.jeff) : 0.0);
+  const int i = motion::Pick(w.data(), int(w.size()), Rnd());
+  if (i >= 0) g_rec_guest.Use(g_guests.list[size_t(i)].jeff);
+  return i + 1;
+}
+void MakeGuest(Recipe& r) {
+  const double k = Rnd();
+  r.guest_laser = k < 0.75 ? PickGuest(false) : 0;
+  r.guest_stars = k >= 0.45 ? PickGuest(true) : 0;
+}
+
+// Keeps a recipe playable: patterns only with no starfield or a thin one (starfields and patterns together
+// overrun the ST: the manual), never nothing, never more layers than the mood carries.
+void Settle(Recipe& r, const motion::Cue& c) {
+  if (r.Guest()) {   // a guest spot: Jeff's own layers; the patterns beside his laser alone (always in lively music)
+    r.line = kNoLine, r.second = kNoSecond, r.stars = kNoStars;
+    if (r.guest_stars) r.paint = false;
+    else if (c.mood == motion::kGroove || c.mood == motion::kBuild || c.mood == motion::kPeak) r.paint = true;
+    return;
+  }
+  if (r.stars != kNoStars && r.stars != kDrift) r.paint = false;
+  if (r.second == kEcho && r.line != kLaserAny) r.second = kBloomDots;
+  if (r.Layers() == 0) r.paint = true;
+  // music with energy wants a figure (a line layer or the patterns) and two layers at least
+  const bool lively = c.mood == motion::kGroove || c.mood == motion::kBuild || c.mood == motion::kPeak || c.drop;
+  if (lively && r.line == kNoLine && !r.paint) {
+    if (r.stars == kNoStars || r.stars == kDrift) r.paint = true;
+    else r.line = g_rng() % 2 ? kLaserAny : kQix;
+  }
+  if (lively && r.Layers() < 2) {
+    if (r.line == kNoLine) r.line = kQix;
+    else if (r.stars == kNoStars) r.stars = r.paint ? kDrift : kVortex;
+  }
+  const int most = c.mood == motion::kCalm || c.mood == motion::kBreakdown ? 2 : 3;
+  if (r.Layers() > most) r.second = kNoSecond;
+  if (r.Layers() > most && r.line != kNoLine && r.stars != kNoStars) r.paint = false;
+}
+
+// Starts what changed between the running recipe and r.
+void Apply(st::Machine* m, const Recipe& old, const Recipe& r, bool fresh, const motion::Cue& c) {
+  const bool laser_was = !fresh && old.line == kLaserAny, art_was = !fresh && (old.line == kQix || old.line == kFan);
+  // the composer's globals for the new layers (before they start: the queue starts one a frame)
+  SetVar(*m, "GU", int(30 + 55 * c.intensity));
+  SetVar(*m, "GC", int(6 + 30 * c.intensity));
+  if (r.line == kLaserAny) {
+    SetVar(*m, "GP", r.xw), SetVar(*m, "GQ", r.yw), SetVar(*m, "GR", r.dots ? 0 : 1), SetVar(*m, "GT", r.trail);
+    NewTarget(r);
+    g_gm = g_tm, g_gn = g_tn, g_go = g_to;
+    SetVar(*m, "GM", int(g_gm)), SetVar(*m, "GN", int(g_gn)), SetVar(*m, "GO", int(g_go));
+  } else if (r.line == kQix) {
+    SetVar(*m, "GM", r.qm), SetVar(*m, "GN", r.qn);
+  }
+  const bool line_changed = fresh || r.line != old.line || r.guest_laser != old.guest_laser || (r.line == kLaserAny &&
+                            (r.xw != old.xw || r.yw != old.yw || r.dots != old.dots || r.trail != old.trail));
+  if (line_changed) {
+    if (r.line == kLaserAny || r.second != kNoSecond) {   // the lasers' symmetry (the pre-symmetry) first, while off
+      SetVar(*m, "GW", kLaserSyms[g_rng() % 8]);
+      RunOurs(6, "LASER_SYM");
+    }
+    if (art_was) RunOurs(7, "CLEAR");   // (line art leaves its last lines behind)
+    switch (r.line) {
+      case kLaserAny: RunOurs(2, "LASER_ANY"); break;
+      case kQix: RunOurs(2, laser_was ? "SCOPE_OFF" : "NOP"), RunOurs(2, "QIX"); break;
+      case kFan: RunOurs(2, laser_was ? "SCOPE_OFF" : "NOP"), RunOurs(2, "FAN"); break;
+      default: RunOurs(2, "SCOPE_OFF"); break;
+    }
+  }
+  if (fresh || r.second != old.second || line_changed) {
+    switch (r.second) {
+      case kBloomDots: RunOurs(5, "LASER_BLOOM"); break;
+      case kEcho: RunOurs(5, "LASER_ECHO"); break;
+      default: if (fresh || old.second != kNoSecond || old.guest_laser) RunOurs(5, "LASER2_OFF"); break;
+    }
+  }
+  if (fresh || r.stars != old.stars || r.guest_stars != old.guest_stars) {
+    if (r.guest_stars) RunNumber(3, g_guests.list[size_t(r.guest_stars - 1)].number);
+    else RunOurs(3, kStarProgs[r.stars]);
+  }
+  // Jeff's laser last (it sets up its own traces; ours were switched off above)
+  if (r.guest_laser && r.guest_laser != old.guest_laser) RunNumber(2, g_guests.list[size_t(r.guest_laser - 1)].number);
+  if (fresh || r.fx != old.fx || (r.paint && !old.paint)) {   // the plot stages, with a clear screen
+    SetVar(*m, "GV", kFxSets[r.fx]);
     RunOurs(7, "PLOT_FX");
   }
   if (fresh) RunOurs(4, "COLOUR_FLOW");
-  LOG("music: scene %s (%s) at %.1f s", sc.name, why, g_music_time);
+}
+
+// A section's recipe: afresh (start, drop, a new mood, a breakdown) or evolved from the last.
+void Compose(st::Machine* m, const motion::Cue& c, const char* why) {
+  static const char* forced = std::getenv("TRIP_RECIPE");   // tests: "line,second,stars,paint,fx,xw,yw,dots,fam"
+  const Recipe old = g_rec;
+  const bool fresh = !g_layers_on;
+  Recipe r = old;
+  const bool afresh = fresh || c.drop || !std::strcmp(why, "mood") || !std::strcmp(why, "breakdown") ||
+                      !std::strcmp(why, "start") || g_recipes % 4 == 3 || old.Guest();
+  if (forced) {
+    int v[9] = {1, 0, 0, 1, 0, 1, 1, 0, 0};
+    std::sscanf(forced, "%d,%d,%d,%d,%d,%d,%d,%d,%d", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6], &v[7], &v[8]);
+    r.line = LineLayer(std::clamp(v[0], 0, kLineKinds - 1)), r.second = Second(std::clamp(v[1], 0, kSecondKinds - 1));
+    r.stars = Stars(std::clamp(v[2], 0, kStarKinds - 1)), r.paint = v[3] != 0, r.fx = std::clamp(v[4], 0, kFxCount - 1);
+    r.xw = std::clamp(v[5], 1, 8), r.yw = std::clamp(v[6], 1, 8), r.dots = v[7] != 0;
+    r.fam = Shape(std::clamp(v[8], 0, int(kShapeKinds) - 1));
+    if (!fresh) return;   // (forced: set once)
+  } else if (afresh) {
+    r.guest_laser = r.guest_stars = 0;
+    r.stars = kNoStars;
+    ChoosePaint(r, c), ChooseLine(r, c), ChooseStars(r, c), ChooseSecond(r, c);
+    // now and then a guest spot: one of Jeff's own lasers and / or starfields from DEMO2 for the section
+    if (g_guests.in_bank && !g_guests.list.empty() && !c.drop && c.mood != motion::kBreakdown && Rnd() < kGuestChance)
+      MakeGuest(r);
+  } else {
+    // evolve: one or two of the layers change (tried again until the recipe is another)
+    const int n = c.intensity > 0.6f && g_rng() % 2 ? 2 : 1;
+    const std::string before = Describe(old);
+    for (int k = 0; k < n || (k < 8 && (Settle(r, c), Describe(r) == before)); ++k) {
+      double w[5] = {3, 2.5, 2, 1, 1.5};   // line, stars, patterns, second, the laser's character (if any)
+      if (r.line != kLaserAny) w[4] = 0;
+      int pick = 0;
+      double v[5];
+      for (int i = 0; i < 5; ++i) v[i] = w[i] * g_rec_change.Weight(i);
+      pick = std::max(0, motion::Pick(v, 5, Rnd()));
+      g_rec_change.Use(pick);
+      switch (pick) {
+        case 0: ChooseLine(r, c); break;
+        case 1: ChooseStars(r, c); break;
+        case 2: ChoosePaint(r, c); break;
+        case 3: ChooseSecond(r, c); break;
+        default: {   // the same layer, another character
+          const LineLayer keep = r.line;
+          ChooseLine(r, c);
+          if (r.line != keep) r.line = keep, r.xw = 1 + int(g_rng() % 8), r.yw = 1 + int(g_rng() % 8);
+          break;
+        }
+      }
+    }
+  }
+  Settle(r, c);
+  if (r.line == kLaserAny && old.line != kLaserAny && r.fam == old.fam && r.xw == old.xw && r.yw == old.yw)
+    r.xw = 1 + int(g_rng() % 8), r.yw = 1 + int(g_rng() % 8), r.fam = Shape(g_rng() % 3);
+  ++g_recipes;
+  g_rec = r;
+  g_layers_on = true;
+  g_morph_every = c.mood == motion::kPeak ? 1 : c.mood == motion::kCalm || c.mood == motion::kBreakdown ? 4 : 2;
+  Apply(m, old, r, fresh, c);
+  LOG("music: %s %s (%s) at %.1f s: %s", afresh ? "recipe" : "evolved", c.drop ? "DROP" : motion::Name(c.mood), why,
+      g_music_time, Describe(r).c_str());
+}
+
+// Every frame: the laser's figure eased toward its target (a new one every few bars), its size, colour, spin.
+void Animate(st::Machine* m, const motion::Cue& c, const music::Frame& f) {
+  if (!g_layers_on) return;
+  if (c.downbeat && ++g_bars % g_morph_every == 0 && g_rec.line == kLaserAny) NewTarget(g_rec);
+  const double tau = c.tempo > 0 ? c.tempo * 2 : 1.0, k = std::min(1.0, (1.0 / 50) / tau);
+  g_gm += (g_tm - g_gm) * k, g_gn += (g_tn - g_gn) * k;
+  double dgo = std::remainder(g_to - g_go, 256.0);
+  g_go = std::fmod(g_go + dgo * k + 256.0, 256.0);
+  // spin: the mids and the intensity; flipped now and then on a strong downbeat
+  static double dir = 1;
+  if (c.downbeat && f.beat_strength > 0.8f && g_rng() % 3 == 0) dir = -dir;
+  g_spin = dir * (1 + 4 * c.intensity + 3 * f.mid);
+  if (g_rec.line == kLaserAny) {
+    SetVar(*m, "GM", int(std::lround(g_gm))), SetVar(*m, "GN", int(std::lround(g_gn)));
+    SetVar(*m, "GO", int(std::lround(g_go)));
+  }
+  if (g_rec.line != kQix && g_rec.line != kFan) SetVar(*m, "GU", int(30 + 55 * c.intensity));
+  SetVar(*m, "GC", int(6 + 30 * c.intensity));
+  SetVar(*m, "GH", int(std::lround(g_spin)));
 }
 
 void StopLayers() {
@@ -705,23 +1088,7 @@ void StopLayers() {
   RunOurs(5, "LASER2_OFF");
   RunOurs(3, "STARS_OFF");
   RunOurs(4, "NOP");
-}
-
-int PickScene(float fullness, float percussive, bool vigorous) {
-  static const char* forced = std::getenv("TRIP_SCENE");   // tests: always this one (0..11)
-  if (forced) return std::clamp(std::atoi(forced), 0, kSceneCount - 1);
-  const int band = fullness < 0.33f ? 0 : fullness < 0.62f ? 1 : 2;
-  double w[kSceneCount], sum = 0;
-  for (int i = 0; i < kSceneCount; ++i) {
-    w[i] = kScenes[i].w[vigorous ? 2 : band] + kScenes[i].percussive * percussive;
-    if (vigorous && kScenes[i].stars == kNoStars) w[i] *= 0.3;
-    if (i == g_scene) w[i] = 0;
-    sum += w[i];
-  }
-  double r = std::uniform_real_distribution<double>(0, sum)(g_rng);
-  for (int i = 0; i < kSceneCount; ++i)
-    if ((r -= w[i]) < 0) return i;
-  return 0;
+  if (g_rec.line == kQix || g_rec.line == kFan) RunOurs(7, "CLEAR");
 }
 
 }  // namespace
@@ -763,8 +1130,12 @@ void Reset() {
   g_pulse = g_beats = 0;
   g_manual_until = 0;
   g_ears = motion::Ears();
-  g_hand = motion::Hand(1.5, 1992);
-  g_scene = -1, g_layers_on = false, g_scene_time = 0, g_scene_beats = 0, g_kick = 0;
+  // A new show each run (TRIP_SEED=n: the same one, for tests).
+  const char* seed_env = std::getenv("TRIP_SEED");
+  const uint32_t seed = seed_env ? uint32_t(std::atoi(seed_env)) : uint32_t(SDL_GetTicksNS() ^ SDL_GetPerformanceCounter());
+  g_rng.seed(seed);
+  g_hand = motion::Hand(1.5, seed), g_conductor = motion::Conductor(seed * 2654435761u + 1);
+  g_layers_on = false, g_recipes = 0, g_kick = 0, g_rec = Recipe(), g_palette_due = -1;
   if (g_kml.restore > 0) g_kml.restore = 1;   // (Q gets its own back on the next frame we run)
   g_kml.queue.clear(), g_kml.alive = false, g_kml.last_gx = -1, g_kml.gx_still = 1000, g_kml.boot_tries = 0, g_kml.wait = 1000;
 }
@@ -805,7 +1176,8 @@ void Music(st::Machine* m, SDL_Gamepad* pad, const music::Frame& f, int* dx, int
   *dx = *dy = 0;
   const motion::Listen heard = g_ears.Step(f, dt);
   g_hand.SetAnchor(g_cx / 320.0, g_cy / 200.0);
-  const motion::Pose pose = g_hand.Step(f, heard, dt, -1, -1, 0, false, false);   // (the light goes anywhere at once)
+  const motion::Cue cue = g_conductor.Step(f, heard, dt);
+  const motion::Pose pose = g_hand.Step(f, heard, cue, dt, -1, -1, 0);   // (the light goes anywhere at once)
   if (pose.gesture) LOG("music: gesture %s", pose.gesture);
   if (pose.strike_started) LOG("music: strike (punch %.2f, isolation %.2f)", heard.punch, heard.isolation);
   if (!right_stick) {
@@ -833,60 +1205,101 @@ void Music(st::Machine* m, SDL_Gamepad* pad, const music::Frame& f, int* dx, int
     SetVar(*m, "GF", int(heard.fullness * 100)), SetVar(*m, "GL", int(f.level * 100));
     SetVar(*m, "GK", int(g_kick * 100)), SetVar(*m, "GJ", g_beat_count), SetVar(*m, "GI", pose.striking ? 1 : 0);
   }
-  const Scene* scene = ours && g_scene >= 0 && g_layers_on ? &kScenes[g_scene] : nullptr;
-  if (g_pulse > 0) {
-    --g_pulse;
-    if (!scene || scene->paint) *buttons |= 2;   // (the starfield and laser scenes leave the patterns to strikes)
+  // The patterns: a beat holds the button (held rhythm), or the section's rhythm gates it (quarters, off-beats, a
+  // gallop...); a hop lifts it while the light jumps; recipes without patterns leave them to strikes.
+  static int lift = 0;
+  if (pose.hop) lift = 12;
+  if (lift > 0) --lift;
+  const bool recipe_paints = !(ours && g_layers_on) || g_rec.paint;
+  if (g_pulse > 0) --g_pulse;
+  if (recipe_paints && !lift) {
+    if (cue.rhythm == motion::kHeld) {
+      if (g_pulse > 0) *buttons |= 2;
+    } else if (cue.gate > 0.5f && (pose.paint > 0.3f || g_pulse > 0)) {
+      *buttons |= 2;
+    }
   }
   if (g_music_mode < 2) return;
-  bool free = SDL_GetTicks() >= g_manual_until;
+  const bool free = SDL_GetTicks() >= g_manual_until;
   if (ours && !f.silent) {
-    g_scene_time += dt;
-    if (f.beat) ++g_scene_beats;
-    const int band = heard.fullness < 0.33f ? 0 : heard.fullness < 0.62f ? 1 : 2;
-    g_band_held = band == g_band ? g_band_held + 1 : 0;
-    if (g_band_held == 0) g_band = band;
-    static int scene_band = -1;
-    const char* why = nullptr;
-    if (g_scene < 0 || !g_layers_on) why = "start";
-    else if (free && f.beat && g_scene_beats >= 32 && g_scene_time > 16) why = "phrase";
-    else if (free && g_band != scene_band && g_band_held > 150 && g_scene_time > 8) why = "the music changed";
-    else if (free && g_scene_time > 45) why = "time";
-    if (why) {
-      StartScene(m, PickScene(heard.fullness, heard.percussive, g_band == 2 && f.beat_strength > 0.9f), why);
-      scene_band = g_band;
-    }
-    // the lasers' symmetry on a strong beat now and then
-    scene = &kScenes[g_scene];
-    if (free && f.beat && f.beat_strength > 0.8f && scene->laser != kNoLaser && g_music_time - g_last_laser_sym > 8) {
+    if (!g_layers_on) Compose(m, cue, "start");
+    else if (cue.section && free) Compose(m, cue, cue.why ? cue.why : "length");
+    Animate(m, cue, f);
+    // the lasers' symmetry on a strong downbeat now and then (peaks: oftener)
+    const double every = cue.mood == motion::kPeak || cue.drop ? 4 : 10;
+    if (free && cue.downbeat && f.beat_strength > 0.7f && (g_rec.line == kLaserAny || g_rec.second != kNoSecond) &&
+        g_music_time - g_last_laser_sym > every) {
       SetVar(*m, "GW", kLaserSyms[g_rng() % 8]);
       RunOurs(6, "LASER_SYM");
       g_last_laser_sym = g_music_time;
     }
   }
-  if (f.beat && free) {
-    if (g_beats % 16 == 0) {
-      Step(m, &g_palette, kPalettes, 10, 1 + int(g_rng() % 9));
-      ShowState();
-      LOG("music: palette %s", kPalettes[g_palette].name);
-    } else if (scene && !scene->paint) {
-      // (no pattern effects or pattern symmetries in the starfield / laser scenes)
-    } else if (g_beats % 32 == 8) {
-      Kml k = ReadKml(*m);
-      for (int tries = 0; tries < 40; ++tries) {
-        g_effect = int(g_rng() % kEffectCount);
-        if (!(g_effect_text = KeyDescription(*m, k, EffectKey(g_effect).code)).empty()) break;
+  // Palettes, the patterns' effects and symmetries: at sections (calm ones keep theirs more often), never what was
+  // used lately; a peak flicks the symmetry on its bars.
+  static motion::Recent recent_kind{2}, recent_palette{4}, recent_effect{6}, recent_symmetry{3};
+  if (free && !f.silent && cue.section) {
+    const bool painting = !(ours && g_layers_on) || g_rec.paint;
+    const int kinds = cue.drop ? 3 : cue.mood == motion::kCalm || cue.mood == motion::kBreakdown ? (g_rng() % 3 ? 1 : 0)
+                                                                                               : 1 + int(g_rng() % 2);
+    for (int k = 0; k < kinds; ++k) {
+      double w[3] = {g_palette_due < 0 ? 2.0 : 0.0, painting ? 2.0 : 0.0, painting ? 1.5 : 0.0};   // palette, effect, symmetry
+      for (int i = 0; i < 3; ++i) w[i] *= recent_kind.Weight(i);
+      const int kind = motion::Pick(w, 3, Rnd());
+      if (kind < 0) break;
+      recent_kind.Use(kind);
+      if (kind == 0) {
+        // (palette keys' indices. Their colour-0 flash lists, calmed, colour the whole background: 3 = "4" (red /
+        // green) and 4 = "5" (white) only for peaks and drops; never 5 = "6" (a strobe: a flat purple glow).)
+        const bool loud = cue.mood == motion::kPeak || cue.drop;
+        int p = 0;
+        for (int t = 0; t < 16; ++t) {
+          p = int(g_rng() % 10);
+          if (p != 5 && (loud || (p != 3 && p != 4)) && recent_palette.Weight(p) >= 1) break;
+        }
+        if (p == 5 || (!loud && (p == 3 || p == 4))) p = 6;
+        recent_palette.Use(p);
+        g_palette_due = p;   // (tapped once our programs have started: below)
+      } else if (kind == 1) {
+        Kml kk = ReadKml(*m);
+        for (int tries = 0; tries < 60; ++tries) {
+          g_effect = int(g_rng() % kEffectCount);
+          if (recent_effect.Weight(g_effect) < 1 && tries < 40) continue;
+          if (!(g_effect_text = KeyDescription(*m, kk, EffectKey(g_effect).code)).empty()) break;
+        }
+        recent_effect.Use(g_effect);
+        TapKey(m, EffectKey(g_effect).code);
+        LOG("music: effect %s", EffectKey(g_effect).name);
+      } else {
+        int sym;
+        for (int t = 0; t < 8; ++t)
+          if (recent_symmetry.Weight(sym = int(g_rng() % 8)) >= 1) break;
+        recent_symmetry.Use(sym);
+        ChooseSymmetry(m, sym, cue.mood == motion::kBuild && g_rng() % 3 == 0);
+        g_last_symmetry = g_music_time;
+        LOG("music: symmetry %s", kSymmetries[g_symmetry].name);
       }
-      TapKey(m, EffectKey(g_effect).code);
-      ShowState();
-      LOG("music: effect %s", EffectKey(g_effect).name);
-    } else if (f.beat_strength > 0.75f && g_music_time - g_last_symmetry > 6) {
-      ChooseSymmetry(m, int(g_rng() % 8), false);
-      g_last_symmetry = g_music_time;
-      ShowState();
-      LOG("music: symmetry %s", kSymmetries[g_symmetry].name);
     }
+    ShowState();
+  } else if (free && cue.mood == motion::kPeak && cue.downbeat && cue.section_beats % 8 == 0 && cue.section_beats > 0 &&
+             (!(ours && g_layers_on) || g_rec.paint) && g_music_time - g_last_symmetry > 3 && g_rng() % 2) {
+    ChooseSymmetry(m, int(g_rng() % 8), false);
+    g_last_symmetry = g_music_time;
+    ShowState();
+    LOG("music: symmetry %s (peak)", kSymmetries[g_symmetry].name);
   }
+  // A palette key while our programs are being started freezes its colour-0 flash list part way (a yellow
+  // background that stays): it waits until the queue has been empty 10 frames.
+  static int quiet = 0;
+  quiet = g_kml.queue.empty() ? quiet + 1 : 0;
+  if (g_palette_due >= 0 && quiet > 10) {
+    g_palette = g_palette_due, g_palette_due = -1;
+    TapKey(m, kPalettes[g_palette].code);
+    ShowState();
+    LOG("music: palette %s", kPalettes[g_palette].name);
+  }
+  if (cue.section)
+    LOG("music: %s (%s) at %.1f s: %d beats, rhythm %s, intensity %.2f, tempo %.2f", cue.drop ? "DROP" : motion::Name(cue.mood),
+        cue.why, g_music_time, cue.section_len, motion::Name(cue.rhythm), cue.intensity, cue.tempo);
   if (f.silent_for > 2.0 && g_heard) {   // the track ended: a clean screen (our layers off; a new scene when it plays)
     TapKey(m, kSpace), g_heard = false, LOG("music: silence - cleared");
     if (ours) StopLayers();
@@ -908,6 +1321,8 @@ void SetMusicMode(int mode) {
   g_music_mode = std::clamp(mode, 0, 2);
   if (g_music_mode) music::StartLoopback();
 }
+
+void SetGuestBank(std::vector<uint8_t> bank) { g_guests = Guests(), g_guests.bank = std::move(bank); }
 
 void Update(st::Machine* m, SDL_Gamepad* pad, int mouse_dx, int mouse_dy, uint8_t mouse_buttons) {
   for (size_t i = 0; i < g_taps.size();) {  // release tapped keys

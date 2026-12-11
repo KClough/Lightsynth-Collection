@@ -35,10 +35,14 @@
 #include <SDL3/SDL.h>
 
 #include <cstdint>
+#include <vector>
 
 #include "machine.h"
 
 namespace trip {
+
+// RAM held back under the screen for our music KML (Machine::Reserve; tripatron.cpp InjectKml).
+constexpr uint32_t kKmlReserve = 0x3000;
 
 // The program's state ($108B0): 0 performing, 1 title, 2 the Control Panel, others edit screens.
 int State(st::Machine& m);
@@ -59,6 +63,9 @@ void DrawOverlay(SDL_Renderer* r, float view_h);
 void MusicKey();
 int MusicMode();
 void SetMusicMode(int mode);  // for this run (tests), not saved
+// Jeff's DEMO2.KML from the disk (before the machine starts): its lasers and starfields become guests of the
+// music's composer (tripatron.cpp Guests).
+void SetGuestBank(std::vector<uint8_t> bank);
 void Reset();
 
 // Tests: a scripted pad for the next Update (sticks -1..1, triggers 0..1, buttons: bit = SDL_GamepadButton).

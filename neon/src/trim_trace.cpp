@@ -62,6 +62,17 @@ extern "C" void NeonTraceHit(PPCContext& ctx, uint8_t* base, uint32_t address) {
   original(ctx, base);
 }
 
+}  // namespace
+
+// A line "# <text>" in the trace (native_driver.cpp marks where Neon's own main starts: Tools\reach.py reads only
+// what follows it).
+void NeonTraceMark(const char* text) {
+  std::lock_guard lock(g_mutex);
+  if (g_file) std::fprintf(g_file, "# %s\n", text), std::fflush(g_file);
+}
+
+namespace {
+
 void Install(uint8_t* base) {
   const std::string path = REXCVAR_GET(neon_trace_calls);
   g_file = std::fopen(path.c_str(), "a");

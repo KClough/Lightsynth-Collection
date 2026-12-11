@@ -2679,6 +2679,11 @@ void DSPExec(int32_t cycles)
 		DSPExecUntimed(cycles);
 }
 
+/* Host hook (llamasoft-vlm): called before the DSP runs the instruction at either address (untimed loop only;
+ * tests: the native VLM's FFT oracle). Unused entries 0. While set, the idle-loop skip is off. */
+void (*vjHostDspHook)(uint32_t pc) = NULL;
+uint32_t vjHostDspHookPc[2] = {0, 0};
+
 #define DSP_UNTIMED_NAME DSPExecUntimed
 #define DSP_UNTIMED_GDB  0
 #include "dsp_exec_untimed.h"

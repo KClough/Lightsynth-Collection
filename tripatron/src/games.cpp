@@ -66,8 +66,20 @@ std::map<std::string, disk::Bytes> ReadSource(const fs::path& source, std::strin
   return disk::ReadFiles(image);
 }
 
-Game Find(const std::string& disk) {
+// A disk image (.msa / .st) with `program` in its root directory.
+bool ImageHas(const fs::path& f, const std::string& program) {
+  const std::string ext = Upper(f.extension().string());
+  if (ext != ".MSA" && ext != ".ST") return false;
+  std::string err;
+  const disk::Bytes image = disk::LoadImage(f.string(), &err);
+  return !image.empty() && disk::ReadFiles(image).count(program) > 0;
+}
+
+Game Find(const std::string& program, const std::string& disk) {
   Game g;
+  if (Upper(program) == "YAK.PRG") {
+    g.id = "colourspace_st", g.name = "COLOURSPACE ST", g.program = "YAK.PRG", g.install.clear();
+  }
   if (!disk.empty()) {
     g.source = disk;
     LOG("%s: %s (--disk)", g.name.c_str(), disk.c_str());
@@ -75,11 +87,18 @@ Game Find(const std::string& disk) {
   }
   std::vector<fs::path> files;
   for (const fs::path& root : SearchRoots()) Walk(root, &files);
+  const std::string marker = g.install.empty() ? g.program : g.install;
   for (const fs::path& f : files)
-    if (Upper(f.filename().string()) == g.install) {
+    if (Upper(f.filename().string()) == marker) {
       g.source = f.parent_path();
       break;
     }
+  if (g.source.empty() && g.install.empty())  // no loose files: a disk image with the program on it
+    for (const fs::path& f : files)
+      if (ImageHas(f, g.program)) {
+        g.source = f;
+        break;
+      }
   LOG("%s (%s): %s", g.name.c_str(), g.program.c_str(), g.source.empty() ? "not found" : g.source.string().c_str());
   return g;
 }

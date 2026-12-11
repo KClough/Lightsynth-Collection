@@ -549,14 +549,18 @@ Frame Step(const Instrument& ins, uint8_t* ram, const PadIn& pad, const performe
     if (music.new_preset) random_preset();
     if (music.new_symmetry) SetStepper(ins.symmetry, int(g_rng() % uint32_t(ins.symmetry.count)), now);
     if (music.new_shape) SetStepper(ins.shape, int(g_rng() % uint32_t(ins.shape.count)), now);
-    if (music.new_look) SetStepper(ins.look, int(g_rng() % uint32_t(ins.look.count)), now);
+    if (music.new_look) {
+      const int v = int(g_rng() % uint32_t(ins.look.count));
+      SetStepper(ins.look, v, now);
+      std::fprintf(stderr, "music: %s -> %s at frame %d\n", ins.look.what, ins.look.names.empty() ? "" : ins.look.names[size_t(v)].c_str(), frame);
+    }
     if (music.toggle_style) AddKey(ins.style_key);
     if (music.one_shot) {
       if (!ins.bursts.empty()) AddKey(ins.bursts[g_rng() % ins.bursts.size()]);
       else if (ins.safe_strobe)   // the safe strobe for a moment (was the program's own, on then off by key)
         g_pulse.music_left = 1.5;
     }
-    if (music.moment) std::fprintf(stderr, "music: %s at frame %d\n", music.moment, frame);
+    if (music.moment) std::fprintf(stderr, "music: %s at frame %d: %s\n", music.moment, frame, music.detail ? music.detail : "");
   }
 
   // Live settings: the right stick's four pushes (the player's, else the music's wish: pulse out and shrink). Not
@@ -583,8 +587,7 @@ Frame Step(const Instrument& ins, uint8_t* ram, const PadIn& pad, const performe
       m[kUp] = std::max(pad.ry, 0.f);
       m[kDown] = std::max(-pad.ry, 0.f);
     } else if (music_on) {
-      m[kRight] = std::max(music.pulse, 0.f) * music_share;
-      m[kDown] = std::max(-music.size, 0.f) * music_share;
+      for (int d = 0; d < kDirs; ++d) m[d] = std::clamp(music.push[d], 0.f, 1.f) * music_share;   // (the section's shape)
     }
     // the vigour: the cursor's speed only (Rush's smoothing made the patterns flash past: a full song left the
     // screen nearly empty); all of it while a strike draws its line

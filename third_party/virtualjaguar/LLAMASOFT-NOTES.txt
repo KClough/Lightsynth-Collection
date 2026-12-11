@@ -1,11 +1,13 @@
-Virtual Jaguar (libretro/virtualjaguar-libretro, GPL-3, see LICENSE), vendored for the Virtual Light Machine
-(vlm.exe, which links it statically: vlm.exe as a whole is GPL-3).
+Virtual Jaguar (libretro/virtualjaguar-libretro, GPL-3, see LICENSE), vendored for the Virtual Light Machine:
+the reference the native VLM is checked against (vlmcheck.exe, a test build that links it statically; vlm.exe itself
+is native since 2026-12-08 and contains none of it).
 Source: a clone of the Tempest Collection's core (https://github.com/jedeyesniv-art/Tempest-Collection,
 third_party/virtualjaguar: libretro master 34696082, v3.11.0, with that project's changes), our branch llamasoft-vlm
 on top of its llamasoft-jaguar:
   c4d8534d  host hook vjHostLineIn: line-in samples for the I2S slave mode (the music in place of the CD drive)
   e815d902  speed for the VLM: the GPU idle-skip gate (a stored SINGLE_GO bit no longer turns it off), plain 16bpp
             blits on a tight loop (vjHostPlainBlitFast; VJ_PLAIN16_VERIFY checks them against the accurate blitter)
-Changes since are in this repository's history.
+Changes since are in this repository's history (e.g. vjHostBlitDone: a host hook after each blit, vjHostGpuHook: before the GPU runs listed addresses; for
+vlmcheck.exe's VLM_BLITCHECK).
 Trimmed to what the build needs: the website, docs, tests, CI files and the core's own app (app/ keeps cmake/ only)
 were left out.

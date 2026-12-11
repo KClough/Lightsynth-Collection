@@ -22,8 +22,9 @@ CORE = os.path.join(TP, 'virtualjaguar')
 COREGIT = os.path.join(TP, '_coregit')
 TEMPEST = r'C:\Tempest2k'
 
-NOTES = '''Virtual Jaguar (libretro/virtualjaguar-libretro, GPL-3, see LICENSE), vendored for the Virtual Light Machine
-(vlm.exe, which links it statically: vlm.exe as a whole is GPL-3).
+NOTES = '''Virtual Jaguar (libretro/virtualjaguar-libretro, GPL-3, see LICENSE), vendored for the Virtual Light Machine:
+the reference the native VLM is checked against (vlmcheck.exe, a test build that links it statically; vlm.exe itself
+is native since 2026-12-08 and contains none of it).
 Source: a clone of the Tempest Collection's core (https://github.com/jedeyesniv-art/Tempest-Collection,
 third_party/virtualjaguar: libretro master 34696082, v3.11.0, with that project's changes), our branch llamasoft-vlm
 on top of its llamasoft-jaguar:

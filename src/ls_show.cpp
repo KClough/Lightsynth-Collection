@@ -4,6 +4,7 @@
 #define NOMINMAX
 #include <windows.h>
 #include <dwmapi.h>
+#include <tlhelp32.h>
 
 #include <algorithm>
 #include <atomic>
@@ -64,6 +65,7 @@ bool IsOffscreen(HWND h) {
 }
 
 HANDLE g_job = nullptr;   // every synth started: closed with the show (or the launcher)
+std::vector<std::thread> g_closers;   // resident synths being closed and put back (Finish waits for them)
 
 // What took time on the launcher's thread since the launcher last asked (TakeNotes: a late frame's log line).
 std::string g_notes;
@@ -91,12 +93,30 @@ struct Live {
   // the viewer's sticks for a synth that takes them itself (Synth::pad_arg): a shared block, written every frame
   HANDLE pad_map = nullptr;
   show_pad::Block* pad = nullptr;
+  // a resident one (Synth::resident): start() put it in place (stop() is owed), the wait for its process can be cut short
+  std::atomic<bool> installed{false}, cancel{false};
   bool Ready() const { return !failed && src.Texture() && age >= s->warmup; }
   ~Live() {
+    cancel = true;
     if (starter.joinable()) starter.join();
     src.Stop();
     if (pad) UnmapViewOfFile(pad);
     if (pad_map) CloseHandle(pad_map);
+    if (s->resident) {   // asked to close (its DLL saves nothing), then put back - on a thread: the show never waits
+      const HANDLE h = pi.hProcess;
+      const HWND w = window;
+      std::function<void()> stop = installed ? s->stop : nullptr;
+      g_closers.push_back(std::thread([h, w, stop] {
+        if (h) {
+          if (w) PostMessageW(w, WM_CLOSE, 0, 0);
+          if (WaitForSingleObject(h, 4000) != WAIT_OBJECT_0) TerminateProcess(h, 0);
+          WaitForSingleObject(h, 3000);
+          CloseHandle(h);
+        }
+        if (stop) stop();
+      }));
+      return;
+    }
     if (pi.hProcess) {
       TerminateProcess(pi.hProcess, 0);
       CloseHandle(pi.hProcess);
@@ -105,7 +125,60 @@ struct Live {
   }
 };
 
+// A process by its exe's name (a resident synth, started by Steam): its pid, 0 if none.
+DWORD FindPid(const std::wstring& exe) {
+  DWORD pid = 0;
+  const HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+  if (snap == INVALID_HANDLE_VALUE) return 0;
+  PROCESSENTRY32W e{sizeof e};
+  for (BOOL ok = Process32FirstW(snap, &e); ok && !pid; ok = Process32NextW(snap, &e))
+    if (!_wcsicmp(e.szExeFile, exe.c_str())) pid = e.th32ProcessID;
+  CloseHandle(snap);
+  return pid;
+}
+
+// The resident synth between its turns on air (Synth::resident): kept running, polled, captured.
+std::unique_ptr<Live> g_resident;
+
+uint64_t g_front_until = 0;
+
+// The resident one, asked for (Synth::resident): its config lines (where its window goes, its stick block), start(),
+// then its process found by name on the starter thread (Steam takes a while: up to 2 minutes, as the launcher waits).
+void LaunchResident(Live* lp, const std::string& pad_name) {
+  // ON the primary screen (its top left), at the bottom of the z-order behind the show: Direct3D 9 (the game's)
+  // presents only what lies on a screen - off every screen its capture was the window's blank white (2026-12-06:
+  // the game's own frames fine, the capture 255 white; on a screen, right). The other synths' newer APIs draw it all.
+  const POINT pos{0, 0};
+  std::string config = "launcher = " + std::to_string(GetCurrentProcessId()) + "\npos = " + std::to_string(pos.x) +
+                       "," + std::to_string(pos.y) + "\nsize = 1280,720\n";
+  if (!pad_name.empty()) config += "pad = " + pad_name + "\n";
+  g_front_until = SDL_GetTicksNS() + 150000000000ull;   // (Steam's "starting" window, the game's first window)
+  lp->starter = std::thread([lp, config] {
+    const Synth& s = *lp->s;
+    const std::string err = s.start ? s.start(config) : "no way to start it";
+    if (!err.empty()) {
+      std::fprintf(stderr, "show: %s: %s\n", s.id.c_str(), err.c_str());
+      lp->started = 2;
+      return;
+    }
+    lp->installed = true;
+    for (int i = 0; i < 480 && !lp->cancel; ++i) {   // (2 minutes)
+      if (const DWORD pid = FindPid(s.proc)) {
+        lp->pi.hProcess = OpenProcess(SYNCHRONIZE | PROCESS_TERMINATE | PROCESS_SET_INFORMATION |
+                                          PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+        lp->pi.dwProcessId = pid;
+        lp->started = lp->pi.hProcess ? 1 : 2;
+        return;
+      }
+      Sleep(250);
+    }
+    std::fprintf(stderr, "show: %s: its process didn't appear\n", s.id.c_str());
+    lp->started = 2;
+  });
+}
+
 std::unique_ptr<Live> Launch(const Synth& s) {
+  if (s.resident && g_resident && g_resident->s == &s) return std::move(g_resident);   // (running already)
   auto l = std::make_unique<Live>();
   l->s = &s;
   Live* lp = l.get();
@@ -134,9 +207,14 @@ std::unique_ptr<Live> Launch(const Synth& s) {
     if (l->pad) {
       *l->pad = show_pad::Block{show_pad::kMagic};
       where += " " + s.pad_arg + name;
+      if (s.resident) LaunchResident(l.get(), name);
     } else {
       std::fprintf(stderr, "show: no stick block for %s (%lu)\n", s.id.c_str(), GetLastError());
     }
+  }
+  if (s.resident) {
+    if (!l->starter.joinable()) LaunchResident(l.get(), "");
+    return l;
   }
   const HANDLE job = g_job;
   l->starter = std::thread([lp, where, job] {
@@ -160,7 +238,6 @@ std::unique_ptr<Live> Launch(const Synth& s) {
   return l;
 }
 
-uint64_t g_front_until = 0;
 
 void Poll(Live* l, double dt) {
   if (!l || l->failed) return;
@@ -189,13 +266,16 @@ void Poll(Live* l, double dt) {
       GetWindowRect(l->window, &r);
       DWORD cloaked = 0;   // (Neon: cloaked while it is still on a screen; read-only, never waits)
       DwmGetWindowAttribute(l->window, DWMWA_CLOAKED, &cloaked, sizeof cloaked);
+      char cls[64] = "";
+      GetClassNameA(l->window, cls, sizeof cls);
+      std::fprintf(stderr, "show: %s window %p (%s)\n", l->s->id.c_str(), static_cast<void*>(l->window), cls);
       std::fprintf(stderr, "show: %s window at %.1f s: %ld,%ld %ldx%ld%s%s\n", l->s->id.c_str(), l->age, r.left, r.top,
                    r.right - r.left, r.bottom - r.top,
                    IsOffscreen(l->window) ? " (off-screen)" : " (on a screen: it moves itself)",
                    cloaked ? ", cloaked" : "");
-      g_front_until = SDL_GetTicksNS() + 3000000000ull;
-    } else if (l->age > 30) {
-      std::fprintf(stderr, "show: %s has no window after 30 s\n", l->s->id.c_str());
+      g_front_until = std::max(g_front_until, SDL_GetTicksNS() + 3000000000ull);
+    } else if (l->age > (l->s->resident ? 150 : 30)) {
+      std::fprintf(stderr, "show: %s has no window after %.0f s\n", l->s->id.c_str(), l->age);
       l->failed = true;
     }
     return;
@@ -204,7 +284,8 @@ void Poll(Live* l, double dt) {
     // Captured only once it is in its place: a capture started before the window changes its style / position
     // showed black (Neon, 2026-11-23). It moves itself; after 3 s it is moved without waiting for it.
     l->window_age += dt;
-    if (!IsOffscreen(l->window)) {
+    // (a resident one - Neon Rev - stays on a screen behind the show: see LaunchResident)
+    if (!IsOffscreen(l->window) && !l->s->resident) {
       if (l->window_age > 3) {
         const POINT p = OffscreenPos();
         SetWindowPos(l->window, HWND_BOTTOM, p.x, p.y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
@@ -328,12 +409,17 @@ Fx Effects() {
 std::vector<int> g_bag;
 
 int Pick(const std::string& not_id) {
+  // (a resident one only from between its turns, ready: not while Steam is still starting it, nor while it is on)
+  auto out = [&](int i) {
+    return g_fails[g_pool[i].id] >= (g_pool[i].resident ? 1 : 2) ||
+           (g_pool[i].resident && !(g_resident && g_resident->s == &g_pool[i] && g_resident->Ready()));
+  };
   std::vector<int> ok;
   for (int i = 0; i < int(g_pool.size()); ++i)
-    if (g_fails[g_pool[i].id] < 2) ok.push_back(i);
+    if (!out(i)) ok.push_back(i);
   if (ok.empty()) return -1;
   if (ok.size() == 1) return ok.front();
-  std::erase_if(g_bag, [&](int i) { return g_fails[g_pool[i].id] >= 2 || g_pool[i].id == not_id; });
+  std::erase_if(g_bag, [&](int i) { return out(i) || g_pool[i].id == not_id; });
   if (g_bag.empty()) {   // (a fresh bag; the one on air has just been seen, so it is left out of this one)
     for (int i : ok)
       if (g_pool[i].id != not_id) g_bag.push_back(i);
@@ -356,6 +442,16 @@ const char* TrName(Tr t) {
     default: return "none";
   }
 }
+// One off air for good: closed - or, a resident one that still runs, kept for its next turn (below normal meanwhile).
+void Retire(std::unique_ptr<Live>& l) {
+  if (l && l->s->resident && !l->failed && !g_resident) {
+    if (l->pi.hProcess) SetPriorityClass(l->pi.hProcess, BELOW_NORMAL_PRIORITY_CLASS);
+    g_resident = std::move(l);
+    return;
+  }
+  l.reset();
+}
+
 // The next one goes on air (the one on air, if any, goes out with the transition).
 void TakeNext(Tr tr, double len, const char* why) {
   g_old = std::move(g_air);
@@ -376,7 +472,7 @@ void TakeNext(Tr tr, double len, const char* why) {
   g_wipe_once = -1;
   if (tr == Tr::kDuet) g_duet_add = g_rng() % 2 == 0;
   if (tr == Tr::kCut) {
-    g_old.reset();
+    Retire(g_old);
     g_tr = Tr::kNone;
   }
   std::fprintf(stderr, "show: %.1f s: %s on air (%s%s%s %.1f s, %s)\n", g_time, g_air->s->id.c_str(), TrName(tr),
@@ -388,7 +484,7 @@ void TakeNext(Tr tr, double len, const char* why) {
 // The one going out: its capture closed and its process ended (timed: on the drawing thread).
 void DropOld() {
   const uint64_t t0 = Ms0();
-  g_old.reset();
+  Retire(g_old);
   Note("close the old one", t0);
 }
 
@@ -485,6 +581,12 @@ std::string TakeNotes() {
   n.swap(g_notes);
   return n;
 }
+void Finish() {
+  End();
+  for (std::thread& t : g_closers)
+    if (t.joinable()) t.join();
+  g_closers.clear();
+}
 bool FrontWanted() { return g_running && SDL_GetTicksNS() < g_front_until; }
 
 void Begin(const std::vector<Synth>& pool, const Options& o) {
@@ -522,6 +624,8 @@ void Begin(const std::vector<Synth>& pool, const Options& o) {
   g_trail_fresh = true;
   g_running = true;
   g_bag.clear();
+  for (const Synth& s : g_pool)   // a resident one is asked for now (Steam: ~10 s); it joins the bag once ready
+    if (s.resident && !g_resident) g_resident = Launch(s);
   g_next_pick = Pick("");
   std::fprintf(stderr, "show: begins with %zu synths, %.0f s each\n", g_pool.size(), g_opt.seconds);
 }
@@ -531,6 +635,7 @@ void End() {
   g_old.reset();
   g_air.reset();
   g_next.reset();
+  g_resident.reset();
   if (g_job) CloseHandle(g_job);
   g_job = nullptr;
   g_running = false;
@@ -600,8 +705,12 @@ void Update(const music::Frame& f, double dt) {
     g_shake_env *= std::exp(-float(dt) / 0.12f);
   }
   const Moment m = g_sec.Step(f, dt);
-  for (Live* l : {g_air.get(), g_next.get(), g_old.get()}) Poll(l, dt);
+  for (Live* l : {g_air.get(), g_next.get(), g_old.get(), g_resident.get()}) Poll(l, dt);
   if (g_caption_t >= 0) g_caption_t += dt;
+  if (g_resident && g_resident->failed) {   // (Steam didn't start it, it ended, or no window: out of this show)
+    ++g_fails[g_resident->s->id];
+    g_resident.reset();
+  }
 
   // failures: the next one is replaced; the one on air gives way to the next if it is ready
   if (g_next && g_next->failed) {
@@ -621,7 +730,7 @@ void Update(const music::Frame& f, double dt) {
     }
   }
   if (g_next_pick < 0 && !g_next) g_next_pick = Pick(g_air ? g_air->s->id : "");
-  if (g_next_pick < 0 && !g_air && !g_next) {   // nothing can run any more
+  if (g_next_pick < 0 && !g_air && !g_next && !g_resident) {   // nothing can run any more
     std::fprintf(stderr, "show: no synth will run\n");
     End();
     return;

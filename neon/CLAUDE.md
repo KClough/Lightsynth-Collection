@@ -8,8 +8,16 @@ package. The collection's notes are in ..\CLAUDE.md.
 ## Build and run
 - neon\build.bat (vcvars64 + VS clang; configures once against third_party\rexglue-sdk\win-amd64, the installed
   SDK - not in git; codegen runs as part of the build) -> out\build\win-amd64-release\neon.exe (the whole
-  dashboard; needs dash.xex and generated\default from codegen). build_trimmed.bat -> out\build\trimmed\neon.exe
-  (the released build, below). A full build takes ~10 min.
+  dashboard; needs dash.xex and generated\default from codegen) + neon_native.exe. build_trimmed.bat ->
+  out\build\trimmed\neon.exe + neon_native.exe (the trimmed build, below). A full build takes ~10 min.
+- Two programs on the same recompiled code: neon.exe = the emulated build (the SDK's Xenos GPU, rexgpu-xenos.dll:
+  most of this file) and neon_native.exe = native Neon (NATIVE.md: our own D3D, nd3d.cpp, drawn by nrender.cpp on
+  SDL's GPU API). The emulated build stays for tests (Tools\same_*.ps1 compare the two).
+- The package's neon.exe IS neon_lite.exe (since 2026-12-11; before that, the same day, neon_native.exe): no SDK
+  DLLs at all.
+- neon_lite.exe (trimmed build only; NATIVE.md "Step 2"): native Neon on our own runtime (src\lite_runtime.cpp,
+  src\lite\) instead of rexruntime.dll - the reached functions only (Tools\lite.py -> generated\lite\, after
+  Tools\trim.py), the dashboard's start-up never runs. All 100 presets identical to neon_native.
 - SDK: ReXGlue (github.com/rexglue/rexglue-sdk) nightly bd833a2a + patches 0001-0010 of the Galaga Legions DX port
   + patches\rexglue-sdk\0011 (the function table in the heap that holds the image: the dashboard loads at
   0x92000000, in the 4 KB-page heap). Its source is not in this repo.
@@ -19,10 +27,10 @@ package. The collection's notes are in ..\CLAUDE.md.
 - Run: neon.exe --log_file=<path> --fullscreen=false. Tests: Tools\test_run.ps1 -Name <n> -Seconds <s> -Shots
   <t,...> -Extra "<args>" (self-limiting, PrintWindow). Never run neon.exe for tests without --neon_exit_after.
   Keys: Tools\send_keys.ps1 (real scan codes; only while neon.exe is in front; -Chord for combinations).
-- Tools\package_portable.ps1 [-SkipBuild] [-NoGameData] -> dist\Neon\: neon.exe, rexruntime.dll + rexgpu-xenos.dll
-  from the SDK install, the Visual C++ runtime DLLs (app-local), README.txt (README-portable.txt), licenses\
-  (licenses\ + the SDK's third-party texts from third_party\sdk-licenses; keep in step with
-  THIRD-PARTY-NOTICES.txt), game\neon_core.xex made from Private\Neon\dash.xex (-NoGameData: game\ empty, the
+- Tools\package_portable.ps1 [-SkipBuild] [-NoGameData] (builds: trim.py, lite.py, build_trimmed.bat) ->
+  dist\Neon\: neon.exe (out\build\trimmed\neon_lite.exe renamed), msvcp140.dll + vcruntime140.dll (what it
+  imports), README.txt (README-portable.txt), licenses\ (licenses\ + fmt / simde from third_party\sdk-licenses +
+  the collection's SDL licence; keep in step with THIRD-PARTY-NOTICES.txt: only what neon.exe links), game\neon_core.xex made from Private\Neon\dash.xex (-NoGameData: game\ empty, the
   public way). Symbols for these binaries go to dist\symbols\. Re-running keeps game\, userdata and logs.
 - Crashes: llvm-symbolizer --obj=neon.exe 0x140000000+offset (the build writes neon.pdb).
 
@@ -64,8 +72,9 @@ up D3D the dashboard's way and drives only Neon's API - what the dashboard's vis
   0x920B90C8(device, 0), surface desc 0x920B6550 (width +0x18, height +0x1C). The dashboard's frame: 0x920A47E0.
 - yak1.jpg is texture slot 0 of LoadModules = Neon's texture number 17 (GX texture objects at state+8, 0x1C each),
   decoded with stb_image into a linear A8R8G8B8 texture (fetch constant at texture+0x10: pitch in 32-texel units
-  bits 22-30, physical address bits 12-31; texels big-endian 0xAARRGGBB). Neon binds texture 17 as the fallback for
-  a missing texture (sub_92449160); no preset draws it by default.
+  bits 22-30, address bits 12-31 - the texels are 0x1000 further on in physical memory, where the GPU reads them;
+  texels big-endian 0xAARRGGBB). Neon binds texture 17 as the fallback for a missing texture (sub_92449160).
+  Presets 9, 11, 29 and 96 show it (until 2026-12-11 written 4 KB early: wrapped, with black bars).
 
 ## Audio (src/audio.cpp, miniaudio 0.11.21)
 - --neon_audio=<file|folder> plays WAV / MP3 / FLAC / OGG (folder: sorted, recursive, loops) through the default
@@ -159,16 +168,50 @@ up D3D the dashboard's way and drives only Neon's API - what the dashboard's vis
 --neon_exit_after=<s> (quits itself), --neon_preset=<n>, --neon_preset_seconds=<s>, --neon_pad=1|0|-1 (1 = live
 pads; 0 = zeroed, Neon plays by itself), --neon_test=1|2 (magenta clear checks), --neon_dump_frame=<n> (logs every
 GPU draw of a frame; with --readback_resolve=full --d3d12_readback_resolve=true it also writes the six 512x512
-layers raw to layer_*.bin -> Tools\untile.py), --neon_suppress, --neon_edram_base, --neon_fix_clear_mask,
---neon_gpu_backend=any|d3d12|vulkan, --dump_shaders=<dir> (SDK: shader microcode), --neon_profile.
+layers raw to layer_*.bin -> Tools\untile.py, second row alpha), --neon_suppress, --neon_edram_base, --neon_fix_clear_mask,
+--neon_gpu_backend=any|d3d12|vulkan, --dump_shaders=<dir> (SDK: shader microcode), --neon_profile,
+--neon_fixed_step (time = frame / 60: fake audio and preset timing the same frame by frame in neon_native too),
+--neon_shot=F:<bmp>[,..] (the guest output after frame F; quits after the last), --neon_survey=<file> (per preset from 1 s after it starts: draws / clears / resolves a frame, shader pairs, GPU
+states; written at --neon_exit_after - use with --neon_preset=0 --neon_preset_seconds=4 --neon_exit_after=412).
 
 ## Tools\
 pe.py (PE / .pdata + flat-image helpers), ppcdis.py (capstone; no VMX128), cg.py (call graph), gaps.py (code not
 covered by .pdata), xuiz.py, untile.py, capture_window.ps1 (PrintWindow capture), send_keys.ps1, test_run.ps1,
-trim.py + trim_traces\, neon_core.py, package_portable.ps1.
+trim.py + trim_traces\, neon_core.py, package_portable.ps1, survey.py (native Neon survey, Ideas), same_frame.ps1 /
+same_sweep.ps1 / same_layers.ps1 + same_sheet.py / same_layers.py (native against emulated, NATIVE.md)), reach.py + reach\ / lite.py / startup_diff.py (neon_lite, NATIVE.md step 2).
 
 ## Ideas
 - Anaglyph 3D: true stereo with two Neon instances (separate states behind the 0x924A840C pointer, same inputs),
   the per-eye camera offset on 3D geometry draws only (never the feedback passes), each final composite masked to
   R / GB; or fake depth (luminance) as a presenter post-pass. Red / cyan + Dubois keeps Neon's greens and yellows.
-- A decompile of Neon's block to portable C++, which would no longer need the dashboard file.
+- Native Neon (no ReXGlue; the Vulkan option is only the SDK's other backend for the emulated Xenos GPU). It would
+  still need dash.xex: the presets (modules.ox) and the shader microcode are in it. Survey 2026-12-10
+  (Tools\survey.py <generated\default> <dash_base.bin> <out>: functions, sizes, calls out, strings):
+  - Neon's block: 222 functions, 26442 instructions, 5283 float, only 390 VMX (matrix maths). Largest: RunPrimitive
+    0x9244DA28 (2010), 0x9243CCF0 (1498), "texture p-system init" 0x92447CB8 (1153), "GRAB REGION" 0x92444E30 (801).
+    Calls out: CRT (malloc / free / memcpy, register save / restore helpers 0x920AC420.., 0x923F74xx), XInput
+    (0x920A7F90 / 98), XG maths (0x920FD690, 0x920FE2E0 / 3B0), D3D.
+  - The GX layer = 0x92448E00-0x9244C300: 69 functions, 3778 instructions; 53 entry points used by the rest of Neon
+    at 564 call sites. Immediate mode: 0x92449BC8 GX_Begin(type) (35 sites), 0x9244A9B8 per-vertex colour / emit
+    (103 sites), 0x92449388 SetPixelShader(n) + its constants (33), 0x92449808 matrices -> vertex shader constants,
+    0x9244BAD0 vector x matrix (55). D3D's render states go through the device's setter table (bctrl).
+  - Outside the GX layer only set-up touches D3D: 0x9243A5C8 Init, 0x9243AAB8 Resize, 0x9243AE40 shutdown,
+    0x9243A018 / 0x9243A1E8 (frame-start states, resolve 0x920C1878), 0x92439620 (2 vertex shaders 0x920C8658, 2
+    vertex declarations 0x920C8330, 1 pixel shader), 0x92443580 PrepRegion / 0x92443A08 (region textures),
+    0x92447C60. 35 functions in all touch D3D directly (2656 instructions).
+  - Shaders: 2 vertex + 28 pixel (27 from the table at 0x924730B0 -> microcode 0x92080A30-0x92082A00, ~8 KB; created
+    by 0x92449320 via 0x920C8548). The dashboard's other 23 shader blobs (0x92005xxx-0x92036xxx) are not Neon's.
+  - At run time (--neon_survey=<file>: all 100 presets, 4 s each, fake audio; logs\survey\survey.txt + --dump_shaders
+    in logs\survey\shaders): 26 shader pairs used = 2 vertex shaders x 24 pixel shaders (of the 28 created; 4 never
+    drawn), each tiny - 72-432 bytes of microcode, a handful of ALU ops + one texture fetch (the composite =
+    lerp(c31, tex, alpha)). Only 8 GPU states in all: every draw is additive (RB_BLENDCONTROL ONE + ONE), one
+    render-target format (8888), one depth / cull state; textures all 8888 - 64 x 64 (90% of draws: particles /
+    sprites), 512 x 512 (the feedback layers) and 146 x 125. Two surfaces: Neon's off-screen 512 x 512 (pitch 560
+    in EDRAM) and the 1280 x 720 backbuffer; per frame 5-8 clear + resolve pairs (a layer drawn, copied out to a
+    texture), 2 draws onto the backbuffer. Draws a frame: 6 to 486, mean 171 (65 presets over 100). So the GPU
+    side is: one additive textured-triangle pipeline, 24 small pixel shaders, render-to-texture.
+  - The GX layer mapped and the step-1 plan: NATIVE.md.
+  - Way in: (1) hook the GX entry points + those set-up functions in the recompiled build and draw them ourselves
+    (D3D11 / SDL GPU, shaders rewritten as HLSL) - drops rexgpu-xenos.dll; --neon_dump_frame compares draw by draw.
+    (2) then port the rest function by function against the state block (0x6C8D0 bytes, one pointer) - drops
+    rexruntime.dll. Floats won't be bit-exact (PowerPC vs x86): pictures close, integer state exact.
