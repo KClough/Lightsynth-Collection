@@ -1,8 +1,13 @@
-LIGHTSYNTH COLLECTION 2.0
+LIGHTSYNTH COLLECTION 2.0.1
 Jeff Minter's light synthesisers, 1984 - 2010, on the PC - each one playing along to whatever music the PC plays.
 Eight light synths, from Psychedelia to Gridrunner Revolution's Neon, together in one place.
 
 Start LightsynthCollection.exe.
+
+New in 2.0.1
+  Neon Rev fix              Quitting Neon Rev now always puts Gridrunner Revolution's folder back as it was (with
+                            the Gridrunner Collection installed, its d3d9.dll could stay ours, so the game started
+                            as Neon Rev every time). A folder left that way is put right at the game's next start.
 
 New in 2.0
   Neon, fully native        Neon now draws with its own renderer on the PC's graphics card - no emulated Xbox
