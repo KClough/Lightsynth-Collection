@@ -222,7 +222,63 @@ DWORD WINAPI SettingsWatchThread(void*) {
   }
 }
 
+// A d3d9.dll of ours left behind (2026-12-11, reported with the Gridrunner Collection's helper in the game folder: the
+// launcher's put-back didn't happen, so every later start of Revolution - from Steam, from the Gridrunner Collection -
+// was Neon Rev). The swap's markers (d3d9.dll.before-neonrev = the folder's own DLL, -none = there was none) are still
+// there, but nobody owns the run: no live launcher in neonrev_launcher.txt / neonrev_show.txt, no start_neonrev.bat
+// (neonrev_bat.txt). Then we put the folder back ourselves - a DLL in use can be renamed, so ours goes aside as
+// d3d9.dll.neonrev-old and the kept one returns as d3d9.dll - and this run is the game as it would have been: through
+// the folder's own DLL (loaded from a copy, d3d9.dll.neonrev-chain: the loader would hand back us for d3d9.dll's
+// path) or the system's. The two side files stay in use until the game ends; the launcher removes them later.
+bool g_plain = false;      // a leftover's run: no Neon Rev, every call forwarded
+HMODULE g_chain = nullptr;  // the folder's own d3d9.dll (the Gridrunner Collection's helper), when there was one
+
+bool FileThere(const std::wstring& p) { return GetFileAttributesW(p.c_str()) != INVALID_FILE_ATTRIBUTES; }
+
+bool LauncherFileAlive(const std::wstring& path, const char* fmt) {
+  FILE* f = _wfopen(path.c_str(), L"r");
+  if (!f) return false;
+  char line[256];
+  unsigned long pid = 0;
+  while (!pid && std::fgets(line, sizeof line, f))
+    if (std::sscanf(line, fmt, &pid) != 1) pid = 0;
+  std::fclose(f);
+  return pid && ProcessAlive(DWORD(pid));
+}
+
+void RepairLeftover() {
+  const std::wstring dir = ExeDir(), live = dir + L"d3d9.dll", kept = live + L".before-neonrev",
+                     none = kept + L"-none", old = live + L".neonrev-old", chain = live + L".neonrev-chain";
+  const bool have_kept = FileThere(kept), have_none = FileThere(none);
+  if (!have_kept && !have_none) return;   // (no swap: put here by hand - ours to run)
+  if (FileThere(dir + L"neonrev_bat.txt") || LauncherFileAlive(dir + L"neonrev_launcher.txt", " %lu") ||
+      LauncherFileAlive(dir + L"neonrev_show.txt", " launcher = %lu"))
+    return;   // (a run someone will put back)
+  DeleteFileW(old.c_str());   // (an earlier repair's, no longer in use)
+  DeleteFileW(chain.c_str());
+  if (!MoveFileExW(live.c_str(), old.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+    Log("leftover: could not move our d3d9.dll aside (error %lu) - Neon Rev as usual\n", GetLastError());
+    return;
+  }
+  if (have_kept) {
+    if (!MoveFileExW(kept.c_str(), live.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+      Log("leftover: could not put d3d9.dll.before-neonrev back (error %lu) - Neon Rev as usual\n", GetLastError());
+      MoveFileExW(old.c_str(), live.c_str(), MOVEFILE_REPLACE_EXISTING);
+      return;
+    }
+    if (CopyFileW(live.c_str(), chain.c_str(), FALSE)) g_chain = LoadLibraryW(chain.c_str());
+    Log("leftover: the game folder's own d3d9.dll put back; this run through it: %s\n", g_chain ? "yes" : "no (system's)");
+  } else {
+    DeleteFileW(none.c_str());
+    Log("leftover: the game folder put back (it had no d3d9.dll); this run: the system's\n");
+  }
+  DeleteFileW((dir + L"neonrev_launcher.txt").c_str());
+  DeleteFileW((dir + L"neonrev_show.txt").c_str());
+  g_plain = true;
+}
+
 HMODULE Real() {
+  if (!g_real && g_chain) g_real = g_chain;
   if (!g_real) {
     wchar_t sys[MAX_PATH];
     GetSystemDirectoryW(sys, MAX_PATH);   // 32-bit process: SysWOW64
@@ -3185,8 +3241,8 @@ IDirect3D9* WINAPI Direct3DCreate9(UINT sdk) {
   using Fn = IDirect3D9*(WINAPI*)(UINT);
   static auto f = Real() ? reinterpret_cast<Fn>(GetProcAddress(Real(), "Direct3DCreate9")) : nullptr;
   IDirect3D9* d3d = f ? f(sdk) : nullptr;
-  Log("Direct3DCreate9(%u) -> %p\n", sdk, static_cast<void*>(d3d));
-  if (d3d) PatchVtbl(d3d, 16, reinterpret_cast<void*>(&HookCreateDevice), reinterpret_cast<void**>(&g_create));
+  Log("Direct3DCreate9(%u) -> %p%s\n", sdk, static_cast<void*>(d3d), g_plain ? " (passed through)" : "");
+  if (d3d && !g_plain) PatchVtbl(d3d, 16, reinterpret_cast<void*>(&HookCreateDevice), reinterpret_cast<void**>(&g_create));
   return d3d;
 }
 
@@ -3204,7 +3260,12 @@ GR_FORWARDS(GR_STUB)
 
 void ResolveForwards() {
   if (!Real()) return;
-#define GR_RESOLVE(n) g_fwd_##n = reinterpret_cast<void*>(GetProcAddress(Real(), #n));
+  wchar_t sys[MAX_PATH];
+  GetSystemDirectoryW(sys, MAX_PATH);
+  const HMODULE system = g_chain ? LoadLibraryW((std::wstring(sys) + L"\\d3d9.dll").c_str()) : nullptr;
+  // (through the folder's own DLL: what it doesn't export, from the system's)
+#define GR_RESOLVE(n) g_fwd_##n = reinterpret_cast<void*>(GetProcAddress(Real(), #n)); \
+  if (!g_fwd_##n && system) g_fwd_##n = reinterpret_cast<void*>(GetProcAddress(system, #n));
   GR_FORWARDS(GR_RESOLVE)
 }
 
@@ -3216,6 +3277,11 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID) {
     QueryPerformanceFrequency(&g_freq);
     QueryPerformanceCounter(&g_start);
     g_log = _wfopen((ExeDir() + L"neonrev.log").c_str(), L"w");
+    RepairLeftover();
+    if (g_plain) {   // (the game as it would have been: nothing of Neon Rev)
+      ResolveForwards();
+      return TRUE;
+    }
     nr_settings::Load(ExeDir() + L"neonrev.txt");   // (missing: written with the defaults, for the menu)
     ReadShowConfig();   // (before the settings: the Lightshow's overrides)
     if (g_show) Log("showcase: for the Lightshow (launcher %lu, stick block %s)\n", g_show_launcher, g_show_pad.c_str());

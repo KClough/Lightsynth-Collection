@@ -382,9 +382,17 @@ fs::path FindRevolution() {
 // as d3d9.dll.before-neonrev (none: d3d9.dll.before-neonrev-none), ours put there; neonrev_launcher.txt = our pid
 // (Neon Rev's menu then says "Return to launcher"). NeonRevRestore puts it all back - after the game, and at the
 // launcher's start if a run was cut short (the game not running).
+// Our DLL puts a leftover back itself when the game starts without us (d3d9_proxy.cpp RepairLeftover); the two files
+// it leaves in use until the game ends are removed here, at the next install or put-back.
+void NeonRevSideFiles(const fs::path& dir) {
+  std::error_code ec;
+  fs::remove(dir / "d3d9.dll.neonrev-old", ec);
+  fs::remove(dir / "d3d9.dll.neonrev-chain", ec);
+}
 std::string NeonRevInstall(const fs::path& dir, const fs::path& dll) {
   std::error_code ec;
   const fs::path live = dir / "d3d9.dll", kept = dir / "d3d9.dll.before-neonrev", none = dir / "d3d9.dll.before-neonrev-none";
+  NeonRevSideFiles(dir);
   if (!fs::exists(kept, ec) && !fs::exists(none, ec)) {   // (an earlier run that didn't finish kept it already)
     if (fs::exists(live, ec)) fs::copy_file(live, kept, fs::copy_options::overwrite_existing, ec);
     else std::ofstream(none).put('\n');
@@ -395,25 +403,40 @@ std::string NeonRevInstall(const fs::path& dir, const fs::path& dll) {
   std::ofstream(dir / "neonrev_launcher.txt") << GetCurrentProcessId() << "\n";
   return {};
 }
-void NeonRevRestore(const fs::path& dir) {
-  std::error_code ec;
+// True once the folder is as it was. The game's d3d9.dll can stay locked a moment after its process has ended (a
+// virus scanner, the game's last handles): tried again every 250 ms for up to wait_ms (2026-12-11: one failed try,
+// its error then overwritten by the next remove, logged "put back" and left our DLL in for every later start).
+bool NeonRevRestore(const fs::path& dir, int wait_ms = 15000) {
   const fs::path live = dir / "d3d9.dll", kept = dir / "d3d9.dll.before-neonrev", none = dir / "d3d9.dll.before-neonrev-none";
-  if (fs::exists(kept, ec)) {
-    fs::copy_file(kept, live, fs::copy_options::overwrite_existing, ec);
-    if (!ec) fs::remove(kept, ec);
-  } else if (fs::exists(none, ec)) {
-    fs::remove(live, ec);
-    fs::remove(none, ec);
+  std::error_code ec;
+  for (int waited = 0;; waited += 250) {
+    ec.clear();
+    if (fs::exists(kept, ec)) {
+      fs::copy_file(kept, live, fs::copy_options::overwrite_existing, ec);
+      if (!ec) fs::remove(kept, ec);
+    } else if (fs::exists(none, ec)) {
+      if (fs::exists(live, ec)) fs::remove(live, ec);
+      if (!ec) fs::remove(none, ec);
+    }
+    if (!ec || waited >= wait_ms) break;
+    Sleep(250);
   }
-  fs::remove(dir / "neonrev_launcher.txt", ec);
-  fs::remove(dir / "neonrev_show.txt", ec);
-  std::fprintf(stderr, "launcher: Neon Rev: %s put back as it was%s\n", dir.string().c_str(),
-               ec ? (" (" + ec.message() + ")").c_str() : "");
+  if (ec) {   // (the markers stay: tried again later, and our DLL puts it back itself at the game's next start)
+    std::fprintf(stderr, "launcher: Neon Rev: %s NOT put back yet (%s)\n", dir.string().c_str(), ec.message().c_str());
+    return false;
+  }
+  std::error_code ignore;
+  fs::remove(dir / "neonrev_launcher.txt", ignore);
+  fs::remove(dir / "neonrev_show.txt", ignore);
+  NeonRevSideFiles(dir);
+  std::fprintf(stderr, "launcher: Neon Rev: %s put back as it was\n", dir.string().c_str());
+  return true;
 }
 bool NeonRevLeftOver(const fs::path& dir) {
   std::error_code ec;
   return fs::exists(dir / "d3d9.dll.before-neonrev", ec) || fs::exists(dir / "d3d9.dll.before-neonrev-none", ec) ||
-         fs::exists(dir / "neonrev_launcher.txt", ec) || fs::exists(dir / "neonrev_show.txt", ec);
+         fs::exists(dir / "neonrev_launcher.txt", ec) || fs::exists(dir / "neonrev_show.txt", ec) ||
+         fs::exists(dir / "d3d9.dll.neonrev-old", ec) || fs::exists(dir / "d3d9.dll.neonrev-chain", ec);
 }
 
 // A file our programs look for: next to the program, in game\ or Private\, up to three folders up (as they do).
@@ -991,11 +1014,12 @@ int main(int argc, char** argv) {
     lsview::SetEntries(ViewEntries(games));
   };
   reload_games();
+  fs::path nrev_putback_start;   // (still locked: the main loop tries again)
   {   // Neon Rev: a run cut short (the launcher closed or crashed while the game ran) left our d3d9.dll in the game
     const fs::path rev = FindRevolution();
     if (!rev.empty() && NeonRevLeftOver(rev)) {
       if (HANDLE h = FindProcess(kRevExe)) CloseHandle(h);   // (running: Neon Rev may be on - leave it)
-      else NeonRevRestore(rev);
+      else if (!NeonRevRestore(rev, 1000)) nrev_putback_start = rev;
     }
   }
   if (select_arg >= 0 && select_arg < int(games.size())) sel = select_arg;
@@ -1110,6 +1134,8 @@ int main(int argc, char** argv) {
   int starting_i = -1;
   fs::path nrev_dir;              // Neon Rev: the game's folder while our d3d9.dll is in it
   uint64_t nrev_wait_since = 0;   // Neon Rev: Steam asked to start the game; waiting for its process
+  fs::path nrev_putback = nrev_putback_start;   // Neon Rev: the game ended but its folder couldn't be put back yet
+  uint64_t nrev_putback_last = 0;
   auto draw_starting = [&] {
     lsview::DrawStarting(ren, starting_i, starting);
     SDL_RenderPresent(ren);
@@ -1142,7 +1168,7 @@ int main(int argc, char** argv) {
       starting = "STARTING NEON REV THROUGH STEAM...";
       draw_starting();
       if (!SDL_OpenURL((std::string("steam://rungameid/") + kRevApp).c_str())) {
-        NeonRevRestore(dir);
+        NeonRevRestore(dir, 2000);
         nrev_dir.clear();
         starting.clear();
         message = "could not ask Steam to start Gridrunner Revolution";
@@ -1479,6 +1505,13 @@ int main(int argc, char** argv) {
         if (autostart >= 0) std::fprintf(stderr, "launcher: taking the front back: %s\n", ok ? "ok" : "refused");
       }
     }
+    if (!nrev_putback.empty() && !child && !nrev_wait_since &&
+        SDL_GetTicksNS() - nrev_putback_last > 2000000000ull) {   // Neon Rev: put back, once the DLL lets go
+      nrev_putback_last = SDL_GetTicksNS();
+      HANDLE h = FindProcess(kRevExe);
+      if (h) CloseHandle(h);   // (started again meanwhile - by Steam: our DLL then puts it back itself)
+      else if (NeonRevRestore(nrev_putback, 0) || !NeonRevLeftOver(nrev_putback)) nrev_putback.clear();
+    }
     if (nrev_wait_since) {   // Neon Rev: Steam starts the game (Steam itself first, if it wasn't running)
       const uint64_t t = SDL_GetTicksNS() - nrev_wait_since;
       if (HANDLE h = FindProcess(kRevExe)) {
@@ -1490,7 +1523,7 @@ int main(int argc, char** argv) {
                                          GetProcessId(h), t / 1e9);
       } else if (t > 120000000000ull) {   // 2 minutes
         nrev_wait_since = 0;
-        NeonRevRestore(nrev_dir);
+        if (!NeonRevRestore(nrev_dir, 2000)) nrev_putback = nrev_dir;
         nrev_dir.clear();
         starting.clear();
         message = "Gridrunner Revolution didn't start - is Steam running and signed in?";
@@ -1510,8 +1543,8 @@ int main(int argc, char** argv) {
         if (autostart >= 0) std::fprintf(stderr, "launcher: program ended (exit code %lu)\n", code);
         CloseHandle(child);
         child = nullptr;
-        if (!nrev_dir.empty()) {   // Neon Rev: the game folder as it was
-          NeonRevRestore(nrev_dir);
+        if (!nrev_dir.empty()) {   // Neon Rev: the game folder as it was (still locked: tried again below)
+          if (!NeonRevRestore(nrev_dir, 3000)) nrev_putback = nrev_dir;
           nrev_dir.clear();
         }
         if (code == kRestartedCode && starting_i >= 0) {   // it restarted itself: wait on its successor

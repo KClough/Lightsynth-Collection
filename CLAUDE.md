@@ -73,8 +73,12 @@ Edit / Write tools: Python edit scripts in shell heredocs have turned "\n" in C+
   "Gridrunner Revolution needed" without it. A: NeonRevInstall (the folder's d3d9.dll kept as
   d3d9.dll.before-neonrev / -none, ours in, neonrev_launcher.txt = our pid: its menu then says "Return to
   launcher"), steam://rungameid/27810, then waits (up to 2 min, "STARTING NEON REV THROUGH STEAM...") for
-  GridRunnerRev_PC.exe and follows it as any program; when it ends NeonRevRestore. Refused while the game runs. At
-  start a leftover (a cut-short run, the game not running) is put back. Tested 2026-12-06 (--autostart=6; 7 since Colourspace ST's panel): game
+  GridRunnerRev_PC.exe and follows it as any program; when it ends NeonRevRestore (retried every 250 ms: the DLL can
+  stay locked a moment; still failing -> tried every 2 s from the main loop; returns false and logs "NOT put back").
+  Refused while the game runs. At start a leftover (a cut-short run, the game not running) is put back. Bug fixed
+  2026-12-11 (reported with the Gridrunner Collection's helper in the folder): one failed copy, its error overwritten,
+  left our DLL in for every later start. Our DLL also repairs a leftover itself (neonrev\CLAUDE.md RepairLeftover):
+  side files d3d9.dll.neonrev-old / -chain, removed by NeonRevInstall / NeonRevRestore. Tested 2026-12-06 (--autostart=6; 7 since Colourspace ST's panel): game
   running 1.5 s after Steam was asked, folder put back after. In the Lightshow since 2026-12-06 (below: resident).
   Not done: the Deck (WINEDLLOVERRIDES as a launch option).
 - X (keyboard H) = the history card (Prog::card). Y (keyboard M) = the manual reader (lsview::DrawManual; >= 82

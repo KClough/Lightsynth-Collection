@@ -33,6 +33,8 @@ if not exist "%KEPT%" if not exist "%NONE%" (
   )
 )
 copy /y "%OURS%" "%LIVE%" >nul || goto cant_write
+rem (this run is ours to put back: without the file our DLL takes a run with these markers for a leftover)
+type nul > "%GRREV_DIR%\neonrev_bat.txt"
 start "" "steam://rungameid/27810"
 echo Neon Rev is starting. Keep this window open: it puts the game back as it was when you close Neon Rev.
 set /a tries=0
@@ -47,6 +49,8 @@ goto put_back
 timeout /t 2 /nobreak >nul
 tasklist /fi "imagename eq GridRunnerRev_PC.exe" | find /i "GridRunnerRev_PC.exe" >nul && goto wait_end
 :put_back
+del "%GRREV_DIR%\neonrev_bat.txt" 2>nul
+del "%GRREV_DIR%\d3d9.dll.neonrev-old" "%GRREV_DIR%\d3d9.dll.neonrev-chain" 2>nul
 if exist "%KEPT%" (
   copy /y "%KEPT%" "%LIVE%" >nul && del "%KEPT%"
 ) else if exist "%NONE%" (

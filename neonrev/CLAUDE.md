@@ -15,7 +15,13 @@ Neon: its own 113 scenes, following the PC's music, steered with a pad. Handed o
   d3d9.dll.before-neonrev, puts ours there, starts the game through Steam, waits for it to close, puts the old one
   back. GRREV_DIR = another Revolution folder. The Lightsynth launcher's Neon Rev panel does the same (ls_launcher.cpp
   NeonRevInstall / NeonRevRestore, same file names) and also writes neonrev_launcher.txt (its pid) beside the game:
-  the menu then says "Return to launcher" (FromLauncher).
+  the menu then says "Return to launcher" (FromLauncher). start_neonrev.bat marks its runs with neonrev_bat.txt.
+- Leftovers (2026-12-11, RepairLeftover in DllMain): the swap's markers there but no owner (no live pid in
+  neonrev_launcher.txt / neonrev_show.txt, no neonrev_bat.txt) = a put-back that never happened. The DLL renames
+  itself to d3d9.dll.neonrev-old (allowed while loaded), moves the kept DLL back (or removes the -none marker), and
+  this run is plain (g_plain: no hooks, every call forwarded) through a copy of the kept DLL (d3d9.dll.neonrev-chain -
+  LoadLibrary of d3d9.dll's own path would return us) or the system's. Tested with a 32-bit loader in a scratch
+  folder: helper kept / none / a live owner left alone.
 - The Lightshow (2026-12-06): the launcher also writes neonrev_show.txt (launcher pid, pos, size, pad = the show's
   stick block) before asking Steam; with that launcher alive the DLL is a showcase (ReadShowConfig, g_show): the
   game's windows at that place (the primary screen's corner, behind the show: D3D9 draws nothing off every screen -
