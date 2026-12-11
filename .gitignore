@@ -18,6 +18,7 @@ neon/Tools/__pycache__/
 Art/panels/
 Art/more_src/
 Art/steam/
+Art/youtube/
 # Neon's fork: the build, the C++ recompiled from the user's dashboard file (made by the build), debug dumps
 neon/out/
 neon/generated/default/
