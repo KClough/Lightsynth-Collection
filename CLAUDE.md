@@ -444,7 +444,11 @@ Edit / Write tools: Python edit scripts in shell heredocs have turned "\n" in C+
   14-pixel footprint; 16 x 16 source tiles, edge colour outside the 180 x 120 buffer), the view's centre 0x7FEF /
   0x10000 of the record's while the map's is (90, 60), strips advanced by N * step in 8.24, and the last column and
   row left alone (175 x 119). Layer 1.2 = a 16 x 16 bank texture (record word 9), quadratic u / v steps, keyed by
-  its own Y: dst + (tex - dst) * texY; u (not v) skips one step at each 64-pixel chunk. Routine 2.3 paints texel
+  its own Y: dst + (tex - dst) * texY; u (not v) skips one step at each 64-pixel chunk - the bug in warp5 of Jeff's
+  LLAMA warp tutorial (VM Labs SDK; MoparStephen's WarpTest repo, docs/warp_deep_dive.md: the pipelined loop keeps x
+  one xi ahead and never takes it back at a chunk's end; warp6 fixed it with sub xi,x - VLM-2 kept warp5's). The
+  SDK's Object List tutorial (his ObjList repo: ol_warps.s, the OLR's per-MPE slices) looks like the ancestor of
+  VLM-2's records and bands. Neither repo has a licence (VM Labs' copyright): read, never copy. Routine 2.3 paints texel
   clusters into that texture and DMAs it back into the bank (the bank is state). Rays (7) change no pixels by
   themselves. Layer 1.1 (all 13 effects) = the previous frame moved by word 2 (DMA coordinates, 11 bits) and
   pulled toward colour word 3 by word 4: c + (src - c) * k; rows past 119 read as black 10808000 (never drawn).

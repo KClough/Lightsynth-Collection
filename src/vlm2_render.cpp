@@ -398,6 +398,7 @@ void LayerTexture(Ctx& ctx, const Frame& dst) {
         pa += da; pb += db;
       }
       pu += pa;  // each 64-pixel chunk ends with u one step further on (but not v): the loop's rts delay slots
+                 // (Jeff's LLAMA tutorial warp5: x kept one xi ahead, never taken back; warp6 added sub xi,x)
     }
     u += ra; v += rb;
     ra += rda; rb += rdb;
