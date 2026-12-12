@@ -30,6 +30,10 @@ Not in the collection (yet):
 - v2.0.1 (2026-12-12): Neon Rev always puts Gridrunner Revolution's folder back (a locked d3d9.dll at the game's end
   left ours in for every later start - seen with the Gridrunner Collection's helper); its DLL repairs such a
   leftover at the game's next start. Version info 2.0.1, Neon Rev's DLL 1.2.1.
+- v2.0.2 (2026-12-12): Neon Rev on the Steam Deck (reported: the plain game started, with the Gridrunner Collection
+  installed - 2.0.1's leftover check couldn't see the launcher from the game's Proton prefix): the launcher's marker
+  kept fresh, the game followed in Linux's process list, the panel asks for the launch option. Version info 2.0.2,
+  Neon Rev's DLL 1.2.2.
 - Later: Spout output (requested by a user, to mix the collection in Resolume): one Spout sender in the
   launcher - the Lightshow's mix, and the captured window of a program started from it (the Lightshow's
   Windows.Graphics.Capture already has every synth on the GPU in D3D11) - off by default. Spout SDK: BSD 2-Clause
