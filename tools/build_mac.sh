@@ -9,16 +9,21 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 JOBS="$(sysctl -n hw.ncpu)"
 
-fetch() {   # folder, git URL, [tag]
+# Every download pinned (a tag, or a commit for projects without releases): the build is the same whenever it runs.
+# An existing folder is left as it is - delete it to fetch the pinned one again.
+fetch() {   # folder, git URL, tag or commit
   [ -d "$1" ] && return
-  if [ -n "$3" ]; then git clone -q --depth 1 -b "$3" "$2" "$1"; else git clone -q --depth 1 "$2" "$1"; fi
+  mkdir -p "$1"
+  git -C "$1" init -q
+  git -C "$1" fetch -q --depth 1 "$2" "$3"
+  git -C "$1" -c advice.detachedHead=false checkout -q FETCH_HEAD
 }
 fetch third_party/SDL https://github.com/libsdl-org/SDL.git release-3.4.16
 fetch third_party/miniaudio https://github.com/mackron/miniaudio.git 0.11.21
-fetch third_party/sse2neon https://github.com/DLTcollab/sse2neon.git
-fetch third_party/vice-libretro https://github.com/libretro/vice-libretro.git
-fetch third_party/libretro-atari800 https://github.com/libretro/libretro-atari800.git
-fetch tripatron/third_party/musashi https://github.com/kstenerud/Musashi.git
+fetch third_party/sse2neon https://github.com/DLTcollab/sse2neon.git 2272251cc3ad9cba8b8c47c4065811cfb396b802
+fetch third_party/vice-libretro https://github.com/libretro/vice-libretro.git 9dba3735d988a857a596cabcc0281ad20bcc90e4
+fetch third_party/libretro-atari800 https://github.com/libretro/libretro-atari800.git 87ed799f7c7f4366f4253169a1cddc7efb9ab80d
+fetch tripatron/third_party/musashi https://github.com/kstenerud/Musashi.git 313ebf1bd9f4d0d93341eb5ce21fd8a119e9dbdd
 [ -d tripatron/third_party/miniaudio ] || cp -R third_party/miniaudio tripatron/third_party/miniaudio
 
 # The cores' old zlib copies define fdopen away for any TARGET_OS_MAC, which the current SDK's stdio.h breaks on.
