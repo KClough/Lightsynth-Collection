@@ -578,8 +578,9 @@ bool FindUp(const fs::path& base, const std::vector<std::string>& names) {
   fs::path d = base;
   std::error_code ec;
   for (int up = 0; up < 4; ++up, d = d.parent_path()) {
-    for (const std::string& n : names)
-      for (const fs::path& p : {d / n, d / "game" / n, d / "Private" / n, d / "Private" / "Antic Colourspace" / n})
+    for (const std::string& name : names)
+      for (const fs::path n = NativeName(name);   // ("Colourspace ST\\x.msa": a folder on macOS too)
+           const fs::path& p : {d / n, d / "game" / n, d / "Private" / n, d / "Private" / "Antic Colourspace" / n})
         if (fs::exists(p, ec)) return true;
     if (d == d.parent_path()) break;
   }

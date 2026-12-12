@@ -56,8 +56,12 @@ Edit / Write tools: Python edit scripts in shell heredocs have turned "\n" in C+
   a tag or commit), patches the cores' old zlib (fdopen vs the current SDK), builds the cores as .dylib, then build/
   and tripatron/build/.
 - On 2.0 (2026-12-12): the native VLM (vlmnative, no Virtual Jaguar) builds and runs as it is (600 frames headless
-  in 0.4 s); Colourspace ST is tripatron's (builds; untested here: no colour_space_llamasoft.msa / manuals/cst.txt
-  in Private/ yet - package_mac.sh takes them when there, as package_collection.ps1); Neon Rev (a Windows d3d9.dll
+  in 0.4 s); Colourspace ST is tripatron's (disk + manuals/cst.txt in Private/ from the v2.0.2 release zip;
+  package_mac.sh takes them when there, as package_collection.ps1; FindUp turns its "Colourspace ST\\..." names into
+  folders with NativeName); VLM-2 with the N501 update (Private/VLM2/nuon.zip from nuon-dome.com): the Metal replay
+  against --hd-cpu on effect 52 at 1280x720, never more than one 8-bit step off (the Windows check's standard).
+  Verified 2026-12-12 from the app: Neon, the VLM, VLM-2 and Colourspace ST on air in Lightshows, all closed after.
+  Neon Rev (a Windows d3d9.dll
   mod) is Windows-only: left out of Progs() on macOS, its resident-synth code in ls_show.cpp behind _WIN32.
 - Runs: the launcher (build/lightsynth), Psychedelia, Colourspace, the VLM, Trip-A-Tron (headless + windowed checked
   2026-12-07); VLM-2 builds (vlm2_hd.cpp's SSE2 through sse2neon on ARM), untested without firmware.
@@ -124,7 +128,7 @@ Edit / Write tools: Python edit scripts in shell heredocs have turned "\n" in C+
   (all three copies) opens the POSIX block. No priorities on macOS (a raised nice can't be lowered back). Verified
   2026-12-08 from build/ with --music: all five on air in turn, transitions, captions ("ON THE MAC"), no late
   frames, every synth gone at the end. Not yet seen: a long show from the app on live music.
-- Not yet: Add to Steam, Neon's restart-follow (NewestProcess), VLM-2 with firmware (no nuon.zip here), Colourspace ST.
+- Not yet: Add to Steam, Neon's restart-follow (NewestProcess), all 152 VLM-2 effects GPU against CPU on Metal.
 - Windows code stays as it was, behind #ifdef _WIN32. src/platform.h (LS_CORE_EXT / LS_EXE_EXT); src/mac_proc.h =
   the launcher's few Win32 process calls (CreateProcess / WaitForSingleObject / exit codes) as posix_spawn /
   waitpid under the same names; ls_launcher NativeName() turns Progs()' "..\\x\\y.exe" into "../x/y".
