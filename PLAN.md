@@ -27,6 +27,9 @@ Not in the collection (yet):
 - v2.0 (released 2026-12-11): Neon fully native (own renderer, no SDK DLLs), the VLM native and widescreen
   (vlm.exe MIT-0), Neon Rev (the mod unlocking Gridrunner Revolution's Neon), Colourspace ST, the music
   generation rebuilt (the conductor, Trip-A-Tron's composer and Jeff's guests); eight synths; version info 2.0.
+- v2.0.1 (2026-12-12): Neon Rev always puts Gridrunner Revolution's folder back (a locked d3d9.dll at the game's end
+  left ours in for every later start - seen with the Gridrunner Collection's helper); its DLL repairs such a
+  leftover at the game's next start. Version info 2.0.1, Neon Rev's DLL 1.2.1.
 - Later: Spout output (requested by a user, to mix the collection in Resolume): one Spout sender in the
   launcher - the Lightshow's mix, and the captured window of a program started from it (the Lightshow's
   Windows.Graphics.Capture already has every synth on the GPU in D3D11) - off by default. Spout SDK: BSD 2-Clause
