@@ -17,7 +17,9 @@ Neon: its own 113 scenes, following the PC's music, steered with a pad. Handed o
   NeonRevInstall / NeonRevRestore, same file names) and also writes neonrev_launcher.txt (its pid) beside the game:
   the menu then says "Return to launcher" (FromLauncher). start_neonrev.bat marks its runs with neonrev_bat.txt.
 - Leftovers (2026-12-11, RepairLeftover in DllMain): the swap's markers there but no owner (no live pid in
-  neonrev_launcher.txt / neonrev_show.txt, no neonrev_bat.txt) = a put-back that never happened. The DLL renames
+  neonrev_launcher.txt / neonrev_show.txt - or such a file written in the last 20 s, FileFresh: on the Deck the
+  launcher's pid can't be seen from the game's Proton prefix, so the launcher writes neonrev_launcher.txt every 2 s
+  while the run is its own - no neonrev_bat.txt) = a put-back that never happened. The DLL renames
   itself to d3d9.dll.neonrev-old (allowed while loaded), moves the kept DLL back (or removes the -none marker), and
   this run is plain (g_plain: no hooks, every call forwarded) through a copy of the kept DLL (d3d9.dll.neonrev-chain -
   LoadLibrary of d3d9.dll's own path would return us) or the system's. Tested with a 32-bit loader in a scratch

@@ -1,8 +1,13 @@
-LIGHTSYNTH COLLECTION 2.0.1
+LIGHTSYNTH COLLECTION 2.0.2
 Jeff Minter's light synthesisers, 1984 - 2010, on the PC - each one playing along to whatever music the PC plays.
 Eight light synths, from Psychedelia to Gridrunner Revolution's Neon, together in one place.
 
 Start LightsynthCollection.exe.
+
+New in 2.0.2
+  Neon Rev on the Deck      Neon Rev now starts on the Steam Deck (there it started the plain game, the Gridrunner
+                            Collection's helper put back). One-time setup: Gridrunner Revolution's launch option
+                            (below); until it is set the panel says what to type.
 
 New in 2.0.1
   Neon Rev fix              Quitting Neon Rev now always puts Gridrunner Revolution's folder back as it was (with
@@ -84,6 +89,9 @@ launcher finds it in your Steam libraries (elsewhere: set grrev_dir in userdata\
 Neon Rev puts Neon Rev\d3d9.dll beside the game (the file already there is kept aside), asks Steam to start the game,
 and puts the game's folder back as it was when it closes - starting Gridrunner Revolution from Steam is the game as
 usual. Nothing of the game is changed or included here. Until it is installed the panel is greyed out.
+On the Steam Deck (once): in Steam, Gridrunner Revolution > Properties > General > Launch Options:
+    WINEDLLOVERRIDES="d3d9=n,b" %command%
+(the Gridrunner Collection asks for the same line; without it Proton ignores the d3d9.dll beside the game).
 In the Lightshow Steam starts the game once, as the show begins; it runs behind the show for the whole show and is
 closed (the folder put back) when the show ends. If the game is running already, Neon Rev sits that show out.
 Steam's overlay (and Discord's) draw into the game's picture: to keep their pop-ups out of the show, turn the

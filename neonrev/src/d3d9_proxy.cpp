@@ -235,6 +235,19 @@ HMODULE g_chain = nullptr;  // the folder's own d3d9.dll (the Gridrunner Collect
 
 bool FileThere(const std::wstring& p) { return GetFileAttributesW(p.c_str()) != INVALID_FILE_ATTRIBUTES; }
 
+// Written in the last 20 s. The launcher writes neonrev_launcher.txt again every 2 s while the run is its own: on the
+// Steam Deck the game runs in Steam's Proton prefix for it, where the launcher's process id means nothing (2026-12-12:
+// every Deck run was taken for a leftover - the Gridrunner Collection's helper put back, the plain game ran).
+bool FileFresh(const std::wstring& path) {
+  WIN32_FILE_ATTRIBUTE_DATA a{};
+  if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &a)) return false;
+  FILETIME now{};
+  GetSystemTimeAsFileTime(&now);
+  const auto ticks = [](const FILETIME& t) { return (uint64_t(t.dwHighDateTime) << 32) | t.dwLowDateTime; };
+  const int64_t age = int64_t(ticks(now) - ticks(a.ftLastWriteTime));   // 100 ns
+  return age > -50000000ll && age < 200000000ll;   // (5 s of clock slack the other way)
+}
+
 bool LauncherFileAlive(const std::wstring& path, const char* fmt) {
   FILE* f = _wfopen(path.c_str(), L"r");
   if (!f) return false;
@@ -243,7 +256,7 @@ bool LauncherFileAlive(const std::wstring& path, const char* fmt) {
   while (!pid && std::fgets(line, sizeof line, f))
     if (std::sscanf(line, fmt, &pid) != 1) pid = 0;
   std::fclose(f);
-  return pid && ProcessAlive(DWORD(pid));
+  return pid && (ProcessAlive(DWORD(pid)) || FileFresh(path));
 }
 
 void RepairLeftover() {
@@ -1649,15 +1662,9 @@ void RandomScene() {
 
 // Started by the Lightsynth Collection's launcher: it writes its process id to neonrev_launcher.txt beside the
 // game while Neon Rev runs (and removes it after); the launcher still running = it is waiting for us.
+// (On the Deck the pid can't be checked from the game's prefix: a file the launcher keeps writing counts - FileFresh.)
 bool FromLauncher() {
-  FILE* f = _wfopen((ExeDir() + L"neonrev_launcher.txt").c_str(), L"r");
-  if (!f) return false;
-  unsigned long pid = 0;
-  const bool read = std::fscanf(f, "%lu", &pid) == 1;
-  std::fclose(f);
-  HANDLE h = read ? OpenProcess(SYNCHRONIZE, FALSE, DWORD(pid)) : nullptr;
-  const bool alive = h && WaitForSingleObject(h, 0) == WAIT_TIMEOUT;
-  if (h) CloseHandle(h);
+  const bool alive = LauncherFileAlive(ExeDir() + L"neonrev_launcher.txt", " %lu");
   Log("started by the launcher: %s\n", alive ? "yes" : "no");
   return alive;
 }

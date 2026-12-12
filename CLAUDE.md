@@ -80,7 +80,15 @@ Edit / Write tools: Python edit scripts in shell heredocs have turned "\n" in C+
   left our DLL in for every later start. Our DLL also repairs a leftover itself (neonrev\CLAUDE.md RepairLeftover):
   side files d3d9.dll.neonrev-old / -chain, removed by NeonRevInstall / NeonRevRestore. Tested 2026-12-06 (--autostart=6; 7 since Colourspace ST's panel): game
   running 1.5 s after Steam was asked, folder put back after. In the Lightshow since 2026-12-06 (below: resident).
-  Not done: the Deck (WINEDLLOVERRIDES as a launch option).
+  The Deck (2026-12-12, reported: with the Gridrunner Collection installed too, Neon Rev started the plain game): the
+  game runs in Steam's Proton prefix for it, so our pid in neonrev_launcher.txt means nothing there and the DLL's
+  RepairLeftover took every run for a leftover. Now the launcher writes that file again every 2 s while the run is its
+  own (NeonRevHeartbeat) and the DLL takes a file written in the last 20 s for a live owner (FileFresh); the launcher
+  follows the game in Linux's process list (LinuxProcessRunning, Z:\proc - from the Gridrunner Collection; RevRunning
+  for every "already running" check), and greys the panel "setup needed" until Revolution's Steam launch options name
+  d3d9 (WINEDLLOVERRIDES="d3d9=n,b" %command% - SteamLaunchOptions). Tested on Windows only: the DLL in a scratch
+  folder (fresh file + dead pid = Neon Rev; 2 min old = repaired), the panel with LAUNCHER_FAKE_WINE=1 +
+  LAUNCHER_NO_REGISTRY=1 + a fake STEAM_COMPAT_CLIENT_INSTALL_PATH (LAUNCHER_PROC_DIR replaces Z:\proc).
 - X (keyboard H) = the history card (Prog::card). Y (keyboard M) = the manual reader (lsview::DrawManual; >= 82
   columns, long lines wrapped with their indent; up / down + held repeat, left stick smooth, left / right page,
   LB / RB ten pages, Home / End; position kept per manual). manuals\<id>.txt next to the launcher, else

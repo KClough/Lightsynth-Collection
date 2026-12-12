@@ -325,6 +325,81 @@ bool SteamThere() {
   RegCloseKey(k);
   return true;
 }
+// Under Proton a Steam game runs in its own Wine prefix, out of our process list - but Linux's own list is on Wine's
+// Z: drive: true while some process's command line (Z:\proc\<pid>\cmdline) names `exe`. LAUNCHER_PROC_DIR replaces
+// Z:\proc (tests). False also when the list can't be read. (The Gridrunner Collection's launcher_win.cpp.)
+bool LinuxProcessRunning(const wchar_t* exe) {
+  const char* dir_env = std::getenv("LAUNCHER_PROC_DIR");
+  const std::wstring dir = dir_env ? fs::path(dir_env).wstring() : L"Z:\\proc";
+  std::string want;
+  for (const wchar_t* c = exe; *c; ++c) want += char(std::tolower(char(*c)));
+  WIN32_FIND_DATAW fd;
+  HANDLE h = FindFirstFileW((dir + L"\\*").c_str(), &fd);
+  if (h == INVALID_HANDLE_VALUE) return false;
+  bool found = false;
+  do {
+    if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || fd.cFileName[0] < L'0' || fd.cFileName[0] > L'9') continue;
+    if (FILE* f = _wfopen((dir + L"\\" + fd.cFileName + L"\\cmdline").c_str(), L"rb")) {
+      char buf[4096];
+      const size_t n = std::fread(buf, 1, sizeof buf, f);
+      std::fclose(f);
+      std::string s(buf, n);
+      for (auto& c : s) c = char(std::tolower(static_cast<unsigned char>(c)));
+      found = s.find(want) != std::string::npos;
+    }
+  } while (!found && FindNextFileW(h, &fd));
+  FindClose(h);
+  return found;
+}
+// The Steam launch options the player set for `app` (userdata/<id>/config/localconfig.vdf, apps/<app>/LaunchOptions),
+// or "?" when Steam's settings can't be read. Read only: Steam keeps that file in memory while it runs and writes it
+// back, so we can't set them - the panel tells the player. (The Gridrunner Collection's launcher_win.cpp.)
+std::string SteamLaunchOptions(const char* app) {
+  auto read = [](const fs::path& p) {
+    std::string s;
+    if (FILE* f = _wfopen(p.c_str(), L"rb")) {
+      char buf[4096];
+      for (size_t n; (n = std::fread(buf, 1, sizeof buf, f)) > 0;) s.append(buf, n);
+      std::fclose(f);
+    }
+    return s;
+  };
+  auto value = [](const std::string& s, const std::string& key) {   // \" and \\ escaped
+    const size_t k = s.find("\"" + key + "\"");
+    const size_t a = k == std::string::npos ? k : s.find('"', k + key.size() + 2);
+    std::string v;
+    if (a == std::string::npos) return v;
+    for (size_t i = a + 1; i < s.size(); ++i) {
+      if (s[i] == '"') return v;
+      if (s[i] == '\\' && i + 1 < s.size()) ++i;
+      v += s[i];
+    }
+    return std::string();
+  };
+  bool any_config = false;
+  for (const fs::path& root : SteamRoots()) {
+    std::error_code ec;
+    for (fs::directory_iterator it(root / "userdata", ec), end; !ec && it != end; it.increment(ec)) {
+      const std::string s = read(it->path() / "config" / "localconfig.vdf");
+      if (s.empty()) continue;
+      any_config = true;
+      const std::string key = std::string("\"") + app + "\"";
+      for (size_t at = s.find(key); at != std::string::npos; at = s.find(key, at + 1)) {
+        const size_t open = s.find_first_not_of(" \t\r\n", at + key.size());
+        if (open == std::string::npos || s[open] != '{') continue;
+        int depth = 0;
+        size_t close = open;
+        for (; close < s.size(); ++close) {
+          if (s[close] == '{') ++depth;
+          else if (s[close] == '}' && --depth == 0) break;
+        }
+        const std::string block = s.substr(open, close - open);
+        if (block.find("\"LaunchOptions\"") != std::string::npos) return value(block, "LaunchOptions");
+      }
+    }
+  }
+  return any_config ? "" : "?";
+}
 
 struct Game {
   const Prog* prog;
@@ -338,6 +413,16 @@ struct Game {
 // start_neonrev.bat do the same as here ----
 constexpr const char* kRevApp = "27810";
 constexpr const wchar_t* kRevExe = L"GridRunnerRev_PC.exe";
+
+// The game running: in our process list, or on the Deck (Proton: the game in its own prefix, out of our list) in
+// Linux's.
+bool RevRunning() {
+  if (HANDLE h = FindProcess(kRevExe)) {
+    CloseHandle(h);
+    return true;
+  }
+  return UnderWine() && LinuxProcessRunning(kRevExe);
+}
 
 // The game's folder: the setting grrev_dir, else every Steam library (libraryfolders.vdf's "path"s) that has its
 // appmanifest - steamapps\common\<installdir>. Empty if not installed.
@@ -402,6 +487,12 @@ std::string NeonRevInstall(const fs::path& dir, const fs::path& dll) {
   if (ec) return "could not put d3d9.dll in the game's folder (" + ec.message() + ")";
   std::ofstream(dir / "neonrev_launcher.txt") << GetCurrentProcessId() << "\n";
   return {};
+}
+// neonrev_launcher.txt written again (every 2 s while the run is ours): our DLL takes a fresh file for a live owner.
+// On the Deck it must - the game runs in Steam's prefix for it, where our process id means nothing (2026-12-12: the
+// DLL took every Deck run for a leftover, put the Gridrunner Collection's helper back and ran the plain game).
+void NeonRevHeartbeat(const fs::path& dir) {
+  std::ofstream(dir / "neonrev_launcher.txt") << GetCurrentProcessId() << "\n";
 }
 // True once the folder is as it was. The game's d3d9.dll can stay locked a moment after its process has ended (a
 // virus scanner, the game's last handles): tried again every 250 ms for up to wait_ms (2026-12-11: one failed try,
@@ -593,6 +684,14 @@ Game Make(const Prog& p, const fs::path& base) {
           g.help = {"Neon Rev runs inside your own Gridrunner Revolution (Llamasoft, 2010):",
                     "install it from Steam - it is on sale there (app 27810).",
                     "Elsewhere than Steam's libraries: set grrev_dir in userdata\\launcher_settings.txt."};
+        } else if (UnderWine()) {   // Proton loads a d3d9.dll beside the game only with a native-first override
+          const std::string opts = SteamLaunchOptions(kRevApp);
+          if (opts != "?" && opts.find("d3d9") == std::string::npos) {
+            g.status = "setup needed";
+            g.help = {"One-time setup on the Steam Deck - in Steam:",
+                      "Gridrunner Revolution > Properties > General > Launch Options:",
+                      "    WINEDLLOVERRIDES=\"d3d9=n,b\" %command%"};
+          }
         }
         return g;
       }
@@ -680,10 +779,7 @@ std::vector<lsshow::Synth> ShowPool(const std::vector<Game>& games, const fs::pa
       s.proc = kRevExe;
       s.pad_arg = "-";   // (its stick block: named in the config, not on a command line)
       s.start = [dir, dll](const std::string& config) -> std::string {
-        if (HANDLE h = FindProcess(kRevExe)) {
-          CloseHandle(h);
-          return "Gridrunner Revolution is running already: Neon Rev sits this show out";
-        }
+        if (RevRunning()) return "Gridrunner Revolution is running already: Neon Rev sits this show out";
         std::string err = NeonRevInstall(dir, dll);
         if (err.empty()) {
           std::ofstream(dir / "neonrev_show.txt") << config;
@@ -1018,8 +1114,8 @@ int main(int argc, char** argv) {
   {   // Neon Rev: a run cut short (the launcher closed or crashed while the game ran) left our d3d9.dll in the game
     const fs::path rev = FindRevolution();
     if (!rev.empty() && NeonRevLeftOver(rev)) {
-      if (HANDLE h = FindProcess(kRevExe)) CloseHandle(h);   // (running: Neon Rev may be on - leave it)
-      else if (!NeonRevRestore(rev, 1000)) nrev_putback_start = rev;
+      if (RevRunning()) {   // (running: Neon Rev may be on - leave it)
+      } else if (!NeonRevRestore(rev, 1000)) nrev_putback_start = rev;
     }
   }
   if (select_arg >= 0 && select_arg < int(games.size())) sel = select_arg;
@@ -1134,6 +1230,9 @@ int main(int argc, char** argv) {
   int starting_i = -1;
   fs::path nrev_dir;              // Neon Rev: the game's folder while our d3d9.dll is in it
   uint64_t nrev_wait_since = 0;   // Neon Rev: Steam asked to start the game; waiting for its process
+  bool nrev_deck = false;         // Neon Rev on the Deck: the game seen in Linux's process list, followed there
+  int nrev_deck_misses = 0;
+  uint64_t nrev_deck_check = 0, nrev_beat_last = 0;
   fs::path nrev_putback = nrev_putback_start;   // Neon Rev: the game ended but its folder couldn't be put back yet
   uint64_t nrev_putback_last = 0;
   auto draw_starting = [&] {
@@ -1154,8 +1253,7 @@ int main(int argc, char** argv) {
     }
     if (std::string(g.prog->id) == "nrev") {   // our d3d9.dll into the user's game, then Steam starts the game
       const fs::path dir = g.exe.parent_path();
-      if (HANDLE h = FindProcess(kRevExe)) {
-        CloseHandle(h);
+      if (RevRunning()) {
         message = "Gridrunner Revolution is already running - close it first";
         return;
       }
@@ -1508,12 +1606,51 @@ int main(int argc, char** argv) {
     if (!nrev_putback.empty() && !child && !nrev_wait_since &&
         SDL_GetTicksNS() - nrev_putback_last > 2000000000ull) {   // Neon Rev: put back, once the DLL lets go
       nrev_putback_last = SDL_GetTicksNS();
-      HANDLE h = FindProcess(kRevExe);
-      if (h) CloseHandle(h);   // (started again meanwhile - by Steam: our DLL then puts it back itself)
-      else if (NeonRevRestore(nrev_putback, 0) || !NeonRevLeftOver(nrev_putback)) nrev_putback.clear();
+      if (RevRunning()) {   // (started again meanwhile - by Steam: our DLL then puts it back itself)
+      } else if (NeonRevRestore(nrev_putback, 0) || !NeonRevLeftOver(nrev_putback)) nrev_putback.clear();
+    }
+    if (!nrev_dir.empty() && SDL_GetTicksNS() - nrev_beat_last > 2000000000ull) {   // (the run is ours: our DLL sees it)
+      nrev_beat_last = SDL_GetTicksNS();
+      NeonRevHeartbeat(nrev_dir);
+    }
+    if (nrev_deck) {   // Neon Rev on the Deck: the game runs in Steam's prefix - followed in Linux's process list
+      if (SDL_GetTicksNS() - nrev_deck_check > 1000000000ull) {
+        nrev_deck_check = SDL_GetTicksNS();
+        if (LinuxProcessRunning(kRevExe)) nrev_deck_misses = 0;
+        else if (++nrev_deck_misses >= 2) {
+          nrev_deck = false;
+          if (autostart >= 0) std::fprintf(stderr, "launcher: Neon Rev: the game ended (Linux's process list)\n");
+          if (!NeonRevRestore(nrev_dir, 3000)) nrev_putback = nrev_dir;
+          nrev_dir.clear();
+          starting.clear();
+          SDL_ShowWindow(win);
+          reload_games();
+          SDL_RaiseWindow(win);
+          ForceForeground(me);
+          reclaim_until = SDL_GetTicksNS() + 6000000000ull;
+          reclaim_last = front_since = 0;
+          ignore_until = SDL_GetTicksNS() + 400000000ull;
+          last_frame = 0;
+        }
+      }
+      if (nrev_deck) {
+        SDL_Event e;
+        while (SDL_PollEvent(&e))
+          if (e.type == SDL_EVENT_GAMEPAD_ADDED) SDL_OpenGamepad(e.gdevice.which);
+        SDL_Delay(100);
+        continue;
+      }
     }
     if (nrev_wait_since) {   // Neon Rev: Steam starts the game (Steam itself first, if it wasn't running)
       const uint64_t t = SDL_GetTicksNS() - nrev_wait_since;
+      if (UnderWine() && LinuxProcessRunning(kRevExe)) {   // the Deck: in Steam's prefix, out of our list
+        nrev_wait_since = 0;
+        nrev_deck = true;
+        nrev_deck_misses = 0;
+        nrev_deck_check = SDL_GetTicksNS();
+        if (autostart >= 0) std::fprintf(stderr, "launcher: Neon Rev: the game is running (Linux's process list) after %.1f s\n", t / 1e9);
+        continue;
+      }
       if (HANDLE h = FindProcess(kRevExe)) {
         nrev_wait_since = 0;
         child = h;
