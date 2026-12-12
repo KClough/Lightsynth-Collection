@@ -105,7 +105,7 @@ struct Prog {
 };
 
 const std::vector<Prog>& Progs() {
-  static const std::vector<Prog> p = {
+  static std::vector<Prog> p = {
       {"psy", "PSYCHEDELIA", "1984 - COMMODORE 64", "JEFF MINTER - LLAMASOFT",
        "THE FIRST LIGHT SYNTH: PAINT SYMMETRICAL LIGHT WITH THE JOYSTICK",
        {"Jeff Minter's first light synthesiser. Instead of a game, a joystick-driven instrument for light: move the "
@@ -194,7 +194,7 @@ const std::vector<Prog>& Progs() {
        "neon.exe", "neon_exe",
        {"..\\neon\\dist\\Neon\\neon.exe"
 #ifdef __APPLE__
-        , "..\\neon\\out\\build\\mac-arm64-release\\neon"   // (the macOS port's build: the whole dashboard)
+        , "..\\neon\\out\\build\\mac-lite\\neon_lite"   // (the macOS port's build: tools/build_neon_mac.sh)
 #endif
        }, "--neon_from_launcher=true",
        "Neon"},
@@ -222,6 +222,14 @@ const std::vector<Prog>& Progs() {
       {"more", "ALSO BY LLAMASOFT", "JEFF MINTER'S GAMES ON STEAM", "AND OUR OTHER REMASTERED COLLECTIONS",
        "", {}, "", nullptr, {}, "", nullptr},
   };
+#ifndef _WIN32
+  // Neon Rev is a Windows mod for a Windows game (Gridrunner Revolution's d3d9.dll): not in the macOS port's list
+  static const bool trimmed = [] {
+    std::erase_if(p, [](const Prog& g) { return std::string(g.id) == "nrev"; });
+    return true;
+  }();
+  (void)trimmed;
+#endif
   return p;
 }
 
@@ -427,6 +435,8 @@ std::string SteamLaunchOptions(const char* app) {
 }
 #else
 // macOS: no Add to Steam yet (the menu entry stays hidden: no Steam roots); store pages open in the browser.
+bool LinuxProcessRunning(const wchar_t*) { return false; }
+std::string SteamLaunchOptions(const char*) { return "?"; }
 std::vector<fs::path> SteamRoots() { return {}; }
 fs::path SteamExePath() { return {}; }
 HANDLE FindProcess(const wchar_t*) { return nullptr; }
@@ -832,8 +842,12 @@ std::vector<lsshow::Synth> ShowPool(const std::vector<Game>& games, const fs::pa
         if (err.empty()) {
           std::ofstream(dir / "neonrev_show.txt") << config;
           const std::wstring url = std::wstring(L"steam://rungameid/") + fs::path(kRevApp).wstring();
+#ifdef _WIN32
           if (reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open", url.c_str(), nullptr, nullptr, SW_SHOWNOACTIVATE)) <= 32)
             err = "Steam couldn't be asked to start it";
+#else
+          err = "Neon Rev is Windows only";   // (never in the macOS list: Progs)
+#endif
         }
         if (!err.empty()) NeonRevRestore(dir);
         else std::fprintf(stderr, "show: Neon Rev: Steam asked to start Gridrunner Revolution\n");

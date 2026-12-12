@@ -104,6 +104,8 @@ inline BOOL CloseHandle(HANDLE h) {
 }
 inline DWORD GetProcessId(HANDLE h) { return DWORD(macproc::Pid(h)); }
 inline HANDLE GetCurrentProcess() { return nullptr; }
+inline DWORD GetCurrentProcessId() { return DWORD(getpid()); }
+inline void Sleep(DWORD ms) { usleep(useconds_t(ms) * 1000); }
 inline BOOL SetPriorityClass(HANDLE, int) { return 1; }
 inline HWND GetForegroundWindow() {
   return macproc::g_me && (SDL_GetWindowFlags(macproc::g_me) & SDL_WINDOW_INPUT_FOCUS) ? HWND(macproc::g_me) : nullptr;

@@ -174,6 +174,12 @@ struct Live {
   }
 };
 
+// The resident synth between its turns on air (Synth::resident): kept running, polled, captured.
+std::unique_ptr<Live> g_resident;
+
+uint64_t g_front_until = 0;
+
+#ifdef _WIN32
 // A process by its exe's name (a resident synth, started by Steam): its pid, 0 if none.
 DWORD FindPid(const std::wstring& exe) {
   DWORD pid = 0;
@@ -186,10 +192,6 @@ DWORD FindPid(const std::wstring& exe) {
   return pid;
 }
 
-// The resident synth between its turns on air (Synth::resident): kept running, polled, captured.
-std::unique_ptr<Live> g_resident;
-
-uint64_t g_front_until = 0;
 
 // The resident one, asked for (Synth::resident): its config lines (where its window goes, its stick block), start(),
 // then its process found by name on the starter thread (Steam takes a while: up to 2 minutes, as the launcher waits).
@@ -225,6 +227,10 @@ void LaunchResident(Live* lp, const std::string& pad_name) {
     lp->started = 2;
   });
 }
+#else
+// macOS: no resident synths (Neon Rev, the only one, is Windows only)
+void LaunchResident(Live* lp, const std::string&) { lp->failed = true; }
+#endif
 
 std::unique_ptr<Live> Launch(const Synth& s) {
   if (s.resident && g_resident && g_resident->s == &s) return std::move(g_resident);   // (running already)
@@ -584,7 +590,9 @@ const char* TrName(Tr t) {
 // One off air for good: closed - or, a resident one that still runs, kept for its next turn (below normal meanwhile).
 void Retire(std::unique_ptr<Live>& l) {
   if (l && l->s->resident && !l->failed && !g_resident) {
+#ifdef _WIN32
     if (l->pi.hProcess) SetPriorityClass(l->pi.hProcess, BELOW_NORMAL_PRIORITY_CLASS);
+#endif
     g_resident = std::move(l);
     return;
   }

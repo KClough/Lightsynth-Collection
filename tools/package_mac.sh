@@ -1,6 +1,6 @@
 #!/bin/sh
 # The macOS port's package: dist/mac/Lightsynth Collection.app (Apple silicon, macOS 14.2+), built from build/,
-# tripatron/build/ and neon/out/build/mac-arm64-release/ (tools/build_mac.sh, tools/build_neon_mac.sh).
+# tripatron/build/ and neon/out/build/mac-lite/ (neon_lite) (tools/build_mac.sh, tools/build_neon_mac.sh).
 #
 # Inside, Contents/Resources/package/ is the collection laid out as the Windows package (tools/package_collection.ps1):
 #   lightsynth, art/, manuals/, licenses/, README.txt
@@ -21,7 +21,7 @@ PUBLIC=0
 [ "$1" = "--public" ] && PUBLIC=1
 APP="$ROOT/dist/mac/Lightsynth Collection.app"
 PKG="$APP/Contents/Resources/package"
-NEON_BUILD="$ROOT/neon/out/build/mac-arm64-release"
+NEON_BUILD="$ROOT/neon/out/build/mac-lite"
 
 need() { [ -e "$1" ] || { echo "missing: $1" >&2; exit 1; }; echo "$1"; }
 licences() {   # folder: ours + the collection's notices + SDL + miniaudio
@@ -41,6 +41,7 @@ mkdir -p "$PKG/art" "$PKG/manuals"
 cp "$ROOT"/Art/panels/*.png "$PKG/art/"
 cp "$(need "$ROOT/Private/manuals/csp.txt")" "$(need "$ROOT/Private/manuals/neon.txt")" "$PKG/manuals/"
 cp "$(need "$ROOT/Private/Trip-A-Tron/MANUAL.TXT")" "$PKG/manuals/trip.txt"
+[ -f "$ROOT/Private/manuals/cst.txt" ] && cp "$ROOT/Private/manuals/cst.txt" "$PKG/manuals/"   # (Colourspace ST's readme)
 licences "$PKG"
 
 synth() {   # folder, program, core, disk
@@ -67,16 +68,33 @@ cp "$(need "$ROOT/licenses/VLM2-Nuon-MIT.txt")" "$(need "$ROOT/licenses/miniz-LI
 mkdir -p "$PKG/Trip-A-Tron/game"
 cp "$(need "$ROOT/tripatron/build/tripatron")" "$PKG/Trip-A-Tron/"
 cp -R "$(need "$ROOT/Private/Trip-A-Tron")" "$PKG/Trip-A-Tron/game/"
+# Colourspace ST runs in tripatron too: its shareware disk (public; the Windows package has it in the same place)
+if [ -f "$ROOT/Private/colour_space_llamasoft.msa" ]; then
+  mkdir -p "$PKG/Trip-A-Tron/game/Colourspace ST"
+  cp "$ROOT/Private/colour_space_llamasoft.msa" "$PKG/Trip-A-Tron/game/Colourspace ST/"
+else
+  echo "(no Private/colour_space_llamasoft.msa: Colourspace ST packaged without its disk)"
+fi
 licences "$PKG/Trip-A-Tron"
 cp "$ROOT"/tripatron/licenses/* "$PKG/Trip-A-Tron/licenses/"
 
-if [ -x "$NEON_BUILD/neon" ]; then
+if [ -x "$NEON_BUILD/neon_lite" ]; then
+  # neon_lite as neon (as the Windows package): no SDK libraries; game/neon_core.xex made from Private/Neon/dash.xex
+  # by Neon itself (--neon_install), never the dashboard file itself
   mkdir -p "$PKG/Neon/game"
-  cp "$NEON_BUILD/neon" "$NEON_BUILD/librexruntime.dylib" "$NEON_BUILD/librexgpu-xenos.dylib" "$PKG/Neon/"
-  cp -R "$NEON_BUILD/vulkan" "$PKG/Neon/"
-  [ $PUBLIC = 0 ] && [ -f "$ROOT/Private/Neon/dash.xex" ] && cp "$ROOT/Private/Neon/dash.xex" "$PKG/Neon/game/"
+  cp "$NEON_BUILD/neon_lite" "$PKG/Neon/neon"
+  if [ $PUBLIC = 0 ] && [ -f "$ROOT/Private/Neon/dash.xex" ]; then
+    "$PKG/Neon/neon" --neon_install="$ROOT/Private/Neon/dash.xex" --log_file=/dev/null >/dev/null
+    rm -rf "$PKG/Neon/logs"
+  fi
   licences "$PKG/Neon"
   cp "$ROOT"/neon/licenses/* "$PKG/Neon/licenses/"
+  # what neon links (neon/Tools/package_portable.ps1's list): + fmt, simde (the SDK's headers) and stb_image
+  SDKSRC="$ROOT/neon/third_party/rexglue-sdk-src/thirdparty"
+  cp "$(need "$SDKSRC/fmt/LICENSE")" "$PKG/Neon/licenses/fmt-LICENSE.txt"
+  cp "$(need "$SDKSRC/simde/COPYING")" "$PKG/Neon/licenses/simde-LICENSE.txt"
+  sed -n '/^This software is available under 2 licenses/,$p' "$(need "$ROOT/neon/third_party/stb/stb_image.h")" \
+    > "$PKG/Neon/licenses/stb-LICENSE.txt"
 else
   echo "(no Neon build: tools/build_neon_mac.sh - packaged without it)"
 fi
