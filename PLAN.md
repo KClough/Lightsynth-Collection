@@ -11,7 +11,7 @@ spirit as the Tempest Collection and Llamasoft on the ST. Disks, firmware and th
 | 1985 | Colourspace | Atari 800 | Colourspace A.atr (Antic) | github.com/mwenge/psychedelia (COLORSPACE.md, src) | Atari800 libretro core |
 | 1988 | Trip-A-Tron | Atari ST | TRIP1.TOS + RUN_ME.PRG | - | tripatron\: our own ST machine |
 | 1995 | Virtual Light Machine | Jaguar CD | VirtualLightMachine.jag | github.com/mwenge/vlm (68K + GPU / DSP) | Virtual Jaguar (vendored, third_party\virtualjaguar) |
-| 2000 | VLM-2 | Nuon DVD players | the user's Samsung DVD-N501 firmware update (nuon.zip, PE 1.3.51) | github.com/MoparStephen/VLM2-Nuon (runner, notes; MIT) | native (src/vlm2_*): bit-exact at 176 x 120, remastered on the GPU |
+| 2000 | VLM-2 | Nuon DVD players | vlm2.dat (the RCA DRC480N's effect data, 2002; shipped), or the user's Samsung DVD-N501 firmware update (nuon.zip, PE 1.3.51) | github.com/MoparStephen/VLM2-Nuon (runner, notes; MIT) | native (src/vlm2_*): bit-exact at 176 x 120, remastered on the GPU |
 | 2005 | Neon | Xbox 360 dashboard | the user's dash.xex (Blades 2.0.1888) | - | neon\: static recompilation (ReXGlue) |
 
 mwenge's index of Llamasoft sources: https://mwenge.github.io/llamaSource/. Sources are cloned to reference\ for
@@ -34,6 +34,9 @@ Not in the collection (yet):
   installed - 2.0.1's leftover check couldn't see the launcher from the game's Proton prefix): the launcher's marker
   kept fresh, the game followed in Linux's process list, the panel asks for the launch option. Version info 2.0.2,
   Neon Rev's DLL 1.2.2.
+- v2.1 (2026-12-31): VLM-2 comes ready to play (vlm2.dat: the RCA DRC480N's version of 2002, 352 x 240; the Samsung's
+  an extra), hold / freeze, shapes, the feedback filter, easier on the eyes; the first Museum round's fixes (Colourspace
+  ST's empty pictures, Neon's controllers 2 - 4, VICE's hotkeys, VLM-2's shader bounds). Version info 2.1.
 - Next: the macOS port (merged 2026-12-13; below) - a Mac app beside the Windows zip, once its builds and signing
   are settled.
 - Later: Spout output (requested by a user, to mix the collection in Resolume): one Spout sender in the
@@ -378,6 +381,10 @@ the public package (tools/package_collection.ps1 -Public).
 Its copy was taken at f5ea498. Brought back: VICE's hotkeys off, Neon's controllers 2 - 4, VLM-2's shader never past its
 buffers, folders not read as files (macOS), two launcher card corrections; and Colourspace ST's empty pictures fixed
 here (it needs syncing there). Left there: the music player, the museum's link and depth views, Android, its menu look.
+Second round (2026-12-31, branch vlm2-rca): its VLM-2 work - the RCA DRC480N's version of 2002 and vlm2.dat, shipped (the
+owner's decision: happy with its origin, only the effect data in it), hold / freeze, the shapes, the feedback filter,
+easier on the eyes; + Neon's speed in its log. All 152 effects identical to the Museum's build and, for the Samsung's,
+to the build before. The Metal shaders not yet run on a Mac.
 Next if wanted: its src/wine_prefix (Neon Rev on the Deck without the launch option), once tried on a real Deck.
 
 ## Ideas and open questions
