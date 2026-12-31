@@ -150,7 +150,12 @@ Edit / Write tools: Python edit scripts in shell heredocs have turned "\n" in C+
   their bundle id - the sound comes from helpers (com.hnc.Discord.helper, com.tinyspeck.slackmacgap.helper,
   com.apple.avconferenced) - and changes its running tap (kAudioTapPropertyDescription), again whenever a process that
   makes sound comes or goes. The webcam unplugged or failed: the mix alone, tried again every 2 s. Never a virtual
-  camera as the webcam (transport 'virt'; an iPhone says 'othr'). Another developer team builds with its own app id:
+  camera as the webcam (transport 'virt'; an iPhone says 'othr'). Reinstalling the camera (tried 2026-12-31, macOS 26.6.2):
+  a running program sees the old device go but never the new one (CMIO and AVFoundation, run loop or not), so the
+  launcher and the call app must be reopened - the camera app says so; replaced while in use, the camera sometimes
+  stayed away from everyone until installed again (a higher CURRENT_PROJECT_VERSION).
+  'lsON' must be announced (TellWatched -> notifyPropertiesChanged): a running program otherwise keeps the value it read
+  first, and a show started before the call stayed on the card. Another developer team builds with its own app id:
   LIGHTSYNTH_CAMERA_ID. My own process can't read cameras (no camera TCC): ffmpeg -f avfoundation hangs;
   the user checks in Photo Booth. Verified 2026-12-08: the user in front of the live show in Photo Booth, cut-out fits; works
   well in a real Zoom call. Not yet: a camera choice (built-in first), the readback is synchronous (occasional 27 ms draw).

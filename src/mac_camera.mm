@@ -135,7 +135,7 @@ void CloseSink() {   // (g_sink_lock held)
   CMIODeviceStopStream(g_device, g_sink);
   CFRelease(g_queue);
   g_queue = nullptr;
-  g_device = 0;   // (looked up again next time: a reinstalled camera is a new device)
+  g_device = 0;   // (looked up again next time; but a camera installed anew shows only in programs started after it)
   std::fprintf(stderr, "camera: stopped sending\n");
 }
 

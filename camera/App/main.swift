@@ -85,7 +85,10 @@ final class Controller: NSObject, NSApplicationDelegate, OSSystemExtensionReques
     if removing {
       Say(result == .completed ? "Removed." : "Removed - restart the Mac to finish.")
     } else {
-      Say(result == .completed ? "Installed. Start the Lightshow, then choose \"Lightsynth Camera\" in your call."
+      // (macOS shows a new camera only to programs started after it)
+      Say(result == .completed ? "Installed. If Lightsynth Collection or your call app was open, quit and reopen it. " +
+                                 "Then start the Lightshow and choose \"Lightsynth Camera\" in your call. (Not in " +
+                                 "the list? Restart the Mac.)"
                                : "Installed - restart the Mac to finish.")
     }
   }

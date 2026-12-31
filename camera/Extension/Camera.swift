@@ -76,11 +76,18 @@ class DeviceSource: NSObject, CMIOExtensionDeviceSource {
 
   func setDeviceProperties(_ deviceProperties: CMIOExtensionDeviceProperties) throws {}
 
+  // a running program keeps the value it read first until it is told of a new one (on the queue)
+  private func TellWatched() {
+    let v = CMIOExtensionPropertyState(value: (watchers > 0 ? "1" : "0") as NSString)
+    device.notifyPropertiesChanged([kWatchedProperty: v as! CMIOExtensionPropertyState<AnyObject>])
+  }
+
   // ---- the source: someone is watching ----
   func sourceStarted() {
     queue.async {
       self.watchers += 1
       log.info("source started (\(self.watchers))")
+      if self.watchers == 1 { self.TellWatched() }
       if self.timer == nil {
         let t = DispatchSource.makeTimerSource(flags: .strict, queue: self.queue)
         t.schedule(deadline: .now(), repeating: 1.0 / Double(kFrameRate), leeway: .milliseconds(2))
@@ -96,6 +103,7 @@ class DeviceSource: NSObject, CMIOExtensionDeviceSource {
       self.watchers = max(0, self.watchers - 1)
       log.info("source stopped (\(self.watchers))")
       if self.watchers == 0 {
+        self.TellWatched()
         self.timer?.cancel()
         self.timer = nil
       }
