@@ -144,12 +144,16 @@ Edit / Write tools: Python edit scripts in shell heredocs have turned "\n" in C+
   CIBlendWithMask over the newest mix, sent; no
   App Nap while watched. ls_show.cpp CameraFrame: the mix (no viewer effects / captions) drawn again into a 1280 x 720
   target and read back, 30 a second, only while watched. The collection's Info.plists have NSCameraUsageDescription
-  (TCC kills a process without it). mac_audio.mm's tap leaves out call apps by bundle id on macOS 26 (Zoom, FaceTime,
-  Teams, Webex, Discord, Slack). My own process can't read cameras (no camera TCC): ffmpeg -f avfoundation hangs;
+  (TCC kills a process without it). While the camera is watched every program's tap (mac_audio.mm) leaves out the call
+  apps (Zoom, FaceTime, Teams, Webex, Discord, Slack): the launcher says so through a Darwin notification
+  (LeaveOutCalls; its state = the launcher's pid), each program looks the running call processes up by the start of
+  their bundle id - the sound comes from helpers (com.hnc.Discord.helper, com.tinyspeck.slackmacgap.helper,
+  com.apple.avconferenced) - and changes its running tap (kAudioTapPropertyDescription), again whenever a process that
+  makes sound comes or goes. The webcam unplugged or failed: the mix alone, tried again every 2 s. Never a virtual
+  camera as the webcam (transport 'virt'; an iPhone says 'othr'). Another developer team builds with its own app id:
+  LIGHTSYNTH_CAMERA_ID. My own process can't read cameras (no camera TCC): ffmpeg -f avfoundation hangs;
   the user checks in Photo Booth. Verified 2026-12-08: the user in front of the live show in Photo Booth, cut-out fits; works
   well in a real Zoom call. Not yet: a camera choice (built-in first), the readback is synchronous (occasional 27 ms draw).
-  the user checks in Photo Booth. Verified 2026-12-08: the user in front of the live show in Photo Booth, cut-out fits. Not yet:
-  Zoom, a camera choice (built-in first), the readback is synchronous (occasional 27 ms draw).
 - Not yet: Add to Steam, Neon's restart-follow (NewestProcess), all 152 VLM-2 effects GPU against CPU on Metal.
 - Windows code stays as it was, behind #ifdef _WIN32. src/platform.h (LS_CORE_EXT / LS_EXE_EXT); src/mac_proc.h =
   the launcher's few Win32 process calls (CreateProcess / WaitForSingleObject / exit codes) as posix_spawn /

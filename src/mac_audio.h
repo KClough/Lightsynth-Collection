@@ -15,6 +15,10 @@ using Sink = void (*)(const float* interleaved_stereo, uint32_t frames);
 // Starts the tap; frames arrive on a Core Audio thread. false + *why when it can't be had (older macOS, ...).
 bool StartTap(Sink sink, uint32_t* rate, std::string* why);
 void Stop();
+// The launcher says whether a call is showing Lightsynth Camera (mac_camera.mm). While one is, every program of the
+// collection leaves the call apps out of what it hears, so the lights follow the music and not the voices; the rest of
+// the time music played in Discord or Slack drives them like any other.
+void LeaveOutCalls(bool on);
 
 }  // namespace mac_audio
 

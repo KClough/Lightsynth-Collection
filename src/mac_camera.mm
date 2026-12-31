@@ -1,6 +1,7 @@
 // mac_camera.mm - see mac_camera.h.
 #ifdef __APPLE__
 #include "mac_camera.h"
+#include "mac_audio.h"
 
 #import <AVFoundation/AVFoundation.h>
 #import <CoreImage/CoreImage.h>
@@ -8,6 +9,7 @@
 #import <CoreMediaIO/CMIOHardware.h>
 #import <CoreVideo/CoreVideo.h>
 #import <Foundation/Foundation.h>
+#import <IOKit/audio/IOAudioTypes.h>
 #import <Vision/Vision.h>
 
 #include <algorithm>
@@ -126,10 +128,14 @@ bool OpenSink() {   // (g_sink_lock held)
 }
 
 void CloseSink() {   // (g_sink_lock held)
-  if (!g_queue) return;
+  if (!g_queue) {
+    g_device = 0;
+    return;
+  }
   CMIODeviceStopStream(g_device, g_sink);
   CFRelease(g_queue);
   g_queue = nullptr;
+  g_device = 0;   // (looked up again next time: a reinstalled camera is a new device)
   std::fprintf(stderr, "camera: stopped sending\n");
 }
 
@@ -149,6 +155,22 @@ void Send(CVPixelBufferRef pb) {
 std::mutex g_bg_lock;
 CVPixelBufferRef g_bg = nullptr;   // the newest mix, 1280 x 720 or as it came
 
+// ---- the webcam's state ----
+std::atomic<bool> g_webcam_lost{false};    // unplugged, or its session failed: closed and tried again (Poll)
+std::atomic<int64_t> g_webcam_frame{0};    // when its last picture came, ms
+
+int64_t NowMs() {
+  return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
+      .count();
+}
+
+// Another program's camera, not a real one (OBS Virtual Camera, ...). An iPhone as the webcam says "other", so only
+// what calls itself virtual counts.
+bool IsVirtual(AVCaptureDevice* d) {
+  return d.transportType == kIOAudioDeviceTransportTypeVirtual ||
+         [d.localizedName rangeOfString:@"virtual" options:NSCaseInsensitiveSearch].location != NSNotFound;
+}
+
 }  // namespace
 
 // ---- the webcam: each frame, the person over the mix ----
@@ -159,6 +181,7 @@ CVPixelBufferRef g_bg = nullptr;   // the newest mix, 1280 x 720 or as it came
 @property(nonatomic, strong) VNGeneratePersonSegmentationRequest* segment;
 @property(nonatomic, strong) VNSequenceRequestHandler* handler;
 @property(nonatomic, strong) id<NSObject> activity;
+@property(nonatomic, strong) NSArray* observers;
 @end
 
 @implementation LSCameraFeed
@@ -178,7 +201,7 @@ CVPixelBufferRef g_bg = nullptr;   // the newest mix, 1280 x 720 or as it came
                                                               position:AVCaptureDevicePositionUnspecified];
   AVCaptureDevice* cam = nil;
   for (AVCaptureDevice* d in ds.devices) {
-    if ([d.localizedName isEqualToString:@(kDeviceName)]) continue;
+    if ([d.localizedName isEqualToString:@(kDeviceName)] || IsVirtual(d)) continue;
     if (!cam || d.deviceType == AVCaptureDeviceTypeBuiltInWideAngleCamera) cam = d;
     if (d.deviceType == AVCaptureDeviceTypeBuiltInWideAngleCamera) break;
   }
@@ -202,6 +225,16 @@ CVPixelBufferRef g_bg = nullptr;   // the newest mix, 1280 x 720 or as it came
   self.segment.qualityLevel = VNGeneratePersonSegmentationRequestQualityLevelBalanced;
   self.segment.outputPixelFormat = kCVPixelFormatType_OneComponent8;
   self.handler = [[VNSequenceRequestHandler alloc] init];
+  g_webcam_lost = false;
+  NSNotificationCenter* nc = NSNotificationCenter.defaultCenter;
+  void (^lost)(NSNotification*) = ^(NSNotification* n) {
+    std::fprintf(stderr, "camera: webcam lost (%s)\n", n.name.UTF8String);
+    g_webcam_lost = true;
+  };
+  self.observers = @[
+    [nc addObserverForName:AVCaptureSessionRuntimeErrorNotification object:s queue:nil usingBlock:lost],
+    [nc addObserverForName:AVCaptureDeviceWasDisconnectedNotification object:cam queue:nil usingBlock:lost],
+  ];
   [s startRunning];
   self.session = s;
   std::fprintf(stderr, "camera: webcam on (%s)\n", cam.localizedName.UTF8String);
@@ -210,6 +243,8 @@ CVPixelBufferRef g_bg = nullptr;   // the newest mix, 1280 x 720 or as it came
 
 - (void)stop {
   if (!self.session) return;
+  for (id o in self.observers) [NSNotificationCenter.defaultCenter removeObserver:o];
+  self.observers = nil;
   [self.session stopRunning];
   self.session = nil;
   std::fprintf(stderr, "camera: webcam off\n");
@@ -230,6 +265,7 @@ static CIImage* Fill(CIImage* im) {
        fromConnection:(AVCaptureConnection*)connection {
   CVPixelBufferRef cam = CMSampleBufferGetImageBuffer(sb);
   if (!cam || !g_pool) return;
+  g_webcam_frame = NowMs();
   NSError* err = nil;
   [self.handler performRequests:@[ self.segment ] onCVPixelBuffer:cam error:&err];
   CVPixelBufferRef mask = self.segment.results.firstObject.pixelBuffer;
@@ -289,6 +325,7 @@ std::mutex g_call_lock;
 
 void Poll() {
   id<NSObject> activity = nil;
+  int64_t next_try = 0;   // (the webcam, after it was lost)
   for (;;) {
     std::this_thread::sleep_for(std::chrono::milliseconds(500));
     bool wanted;
@@ -306,6 +343,7 @@ void Poll() {
           std::lock_guard<std::mutex> lock(g_sink_lock);
           if (!OpenSink()) {
             g_device = 0;
+            if (g_watched.exchange(false)) mac_audio::LeaveOutCalls(false);
             continue;
           }
         }
@@ -313,13 +351,19 @@ void Poll() {
           activity = [[NSProcessInfo processInfo]
               beginActivityWithOptions:NSActivityUserInitiatedAllowingIdleSystemSleep | NSActivityLatencyCritical
                                 reason:@"Lightsynth Camera"];
-        if (!g_webcam) {
+        if (g_webcam && g_webcam_lost) {   // (Background sends the mix alone meanwhile)
+          [g_feed stop];
+          g_webcam = false;
+          next_try = NowMs() + 2000;
+        }
+        if (!g_webcam && NowMs() >= next_try) {
           if (!g_feed) g_feed = [[LSCameraFeed alloc] init];
           g_webcam = [g_feed start];
         }
-        g_watched = true;
+        if (!g_watched.exchange(true)) mac_audio::LeaveOutCalls(true);
       } else {
-        g_watched = false;
+        if (g_watched.exchange(false)) mac_audio::LeaveOutCalls(false);
+        next_try = 0;
         if (g_webcam) {
           [g_feed stop];
           g_webcam = false;
@@ -369,7 +413,8 @@ void Background(const void* bgra, int w, int h, int pitch) {
     if (g_bg) CVPixelBufferRelease(g_bg);
     g_bg = pb;
   }
-  if (!g_webcam && w == kW && h == kH) Send(pb);   // no webcam (none, or not allowed): the mix alone
+  // no webcam (none, not allowed, just unplugged) or no picture from it for a second: the mix alone
+  if ((!g_webcam || g_webcam_lost || NowMs() - g_webcam_frame > 1000) && w == kW && h == kH) Send(pb);
 }
 
 void Stop() {

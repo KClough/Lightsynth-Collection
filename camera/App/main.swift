@@ -3,7 +3,7 @@
 import AppKit
 import SystemExtensions
 
-let kExtensionID = "io.github.lightsynth-collection.camera.extension"
+let kExtensionID = Bundle.main.bundleIdentifier! + ".extension"   // (LIGHTSYNTH_CAMERA_ID: camera/project.yml)
 
 final class Controller: NSObject, NSApplicationDelegate, OSSystemExtensionRequestDelegate {
   var window: NSWindow!

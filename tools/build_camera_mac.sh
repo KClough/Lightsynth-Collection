@@ -1,12 +1,15 @@
 #!/bin/sh
 # Lightsynth Camera (macOS): camera/project.yml -> dist/mac/Lightsynth Camera.app (the camera extension inside).
-#   LIGHTSYNTH_TEAM=<team id> tools/build_camera_mac.sh
+#   LIGHTSYNTH_TEAM=<team id> [LIGHTSYNTH_CAMERA_ID=<app id>] tools/build_camera_mac.sh
+# LIGHTSYNTH_CAMERA_ID: Apple ties an app id to the first team that registers it, so another team needs its own, e.g.
+# com.example.lightsynth-camera (the extension's is that + .extension). Default: io.github.lightsynth-collection.camera.
 # Needs Xcode signed in to an Apple developer team (system extensions can't be ad-hoc signed; the build registers the
 # app ids and this Mac with that team) and XcodeGen (brew install xcodegen). Install: copy the app to /Applications, open it, Install Camera, approve it in
 # System Settings > General > Login Items & Extensions.
 set -e
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 [ -n "$LIGHTSYNTH_TEAM" ] || { echo "set LIGHTSYNTH_TEAM to your Apple developer team id (Xcode > Settings > Accounts)"; exit 1; }
+export LIGHTSYNTH_CAMERA_ID="${LIGHTSYNTH_CAMERA_ID:-io.github.lightsynth-collection.camera}"   # (camera/project.yml)
 cd "$ROOT/camera"
 # the collection's icon (git-ignored; made from res/icons/lightsynth.png)
 ICONSET="$(mktemp -d)/Lightsynth.iconset"

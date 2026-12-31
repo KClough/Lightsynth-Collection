@@ -5,6 +5,8 @@
 #import <CoreAudio/AudioHardwareTapping.h>
 #import <CoreAudio/CATapDescription.h>
 #import <Foundation/Foundation.h>
+#include <notify.h>
+#include <signal.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -23,6 +25,8 @@ AudioObjectID g_agg = kAudioObjectUnknown;
 AudioDeviceIOProcID g_proc = nullptr;
 Sink g_sink = nullptr;
 std::mutex g_lock;              // the IOProc's set-up (its own thread) against Stop
+NSMutableArray<NSNumber*>* g_self = nil;   // our own audio object, always left out
+CATapDescription* g_desc = nil;
 std::vector<float> g_scratch;   // interleaving non-interleaved buffers (sized before start)
 
 // MAC_AUDIO_DEBUG=1: the peak level heard, about once a second (silence all along = no permission).
@@ -54,7 +58,77 @@ std::string Status(const char* what, OSStatus st) {
   return buf;
 }
 
+// ---- call apps, left out while Lightsynth Camera is in use ----
+// By the start of the bundle id: what they play mostly comes from helpers (com.hnc.Discord.helper, FaceTime's
+// avconferenced), and a tap matches a process only by its own id.
+constexpr const char* kCallApps[] = {"us.zoom.", "com.apple.FaceTime", "com.apple.avconferenced", "com.microsoft.teams",
+                                     "com.cisco.webex", "Cisco-Systems.Spark", "com.hnc.Discord",
+                                     "com.tinyspeck.slackmacgap"};
+// "In use", from the launcher to every program: a Darwin notification whose state is the launcher's pid (0 = not in
+// use), so that a launcher that crashed doesn't leave it set.
+constexpr const char* kInUse = "io.github.lightsynth-collection.camera-in-use";
+int g_in_use = NOTIFY_TOKEN_INVALID;
+AudioObjectPropertyListenerBlock g_procs_changed = nil;
+constexpr AudioObjectPropertyAddress kProcs{kAudioHardwarePropertyProcessObjectList, kAudioObjectPropertyScopeGlobal,
+                                            kAudioObjectPropertyElementMain};
+
+dispatch_queue_t CallsQueue() {
+  static dispatch_queue_t q = dispatch_queue_create("lightsynth.calls", DISPATCH_QUEUE_SERIAL);
+  return q;
+}
+
+bool CameraInUse() {
+  uint64_t pid = 0;
+  return g_in_use != NOTIFY_TOKEN_INVALID && notify_get_state(g_in_use, &pid) == NOTIFY_STATUS_OK && pid &&
+         kill(pid_t(pid), 0) == 0;
+}
+
+NSArray<NSNumber*>* LeftOut() {
+  NSMutableArray<NSNumber*>* out = [NSMutableArray arrayWithArray:g_self];
+  UInt32 size = 0;
+  if (!CameraInUse() || AudioObjectGetPropertyDataSize(kAudioObjectSystemObject, &kProcs, 0, nullptr, &size) != noErr)
+    return out;
+  std::vector<AudioObjectID> ids(size / sizeof(AudioObjectID));
+  if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &kProcs, 0, nullptr, &size, ids.data()) != noErr) return out;
+  ids.resize(size / sizeof(AudioObjectID));
+  for (AudioObjectID id : ids) {
+    CFStringRef s = nullptr;
+    if (Get(id, kAudioProcessPropertyBundleID, &s) != noErr || !s) continue;
+    NSString* bundle = (__bridge_transfer NSString*)s;
+    for (const char* app : kCallApps)
+      if ([bundle hasPrefix:@(app)]) {
+        [out addObject:@(id)];
+        break;
+      }
+  }
+  return out;
+}
+
+// The running tap brought up to date (on CallsQueue): the camera came into use or went out of it, or a program that
+// makes sound started or ended.
+void UpdateLeftOut() {
+  std::lock_guard lock(g_lock);
+  if (g_tap == kAudioObjectUnknown || !g_desc) return;
+  NSArray<NSNumber*>*now = LeftOut(), *before = g_desc.processes;
+  if ([[NSSet setWithArray:now] isEqualToSet:[NSSet setWithArray:before]]) return;
+  g_desc.processes = now;
+  AudioObjectPropertyAddress a{kAudioTapPropertyDescription, kAudioObjectPropertyScopeGlobal,
+                               kAudioObjectPropertyElementMain};
+  CATapDescription* desc = g_desc;
+  const OSStatus st = AudioObjectSetPropertyData(g_tap, &a, 0, nullptr, sizeof(desc), &desc);
+  if (st != noErr) g_desc.processes = before;   // (tried again at the next change)
+  if (st != noErr) fprintf(stderr, "mac_audio: %s\n", Status("changing the tap", st).c_str());
+  else if (g_debug) fprintf(stderr, "mac_audio: %d call processes left out\n", int(now.count - g_self.count));
+}
+
 }  // namespace
+
+void LeaveOutCalls(bool on) {
+  static int token = NOTIFY_TOKEN_INVALID;
+  if (token == NOTIFY_TOKEN_INVALID && notify_register_check(kInUse, &token) != NOTIFY_STATUS_OK) return;
+  notify_set_state(token, on ? uint64_t(getpid()) : 0);
+  notify_post(kInUse);
+}
 
 bool StartTap(Sink sink, uint32_t* rate, std::string* why) {
   if (@available(macOS 14.2, *)) {
@@ -63,21 +137,19 @@ bool StartTap(Sink sink, uint32_t* rate, std::string* why) {
     return false;
   }
   @autoreleasepool {
-    // everything playing, except ourselves (no audio object yet = nothing to leave out)
-    NSMutableArray<NSNumber*>* exclude = [NSMutableArray array];
+    // everything playing, except ourselves (no audio object yet = nothing to leave out) and, while Lightsynth Camera
+    // is in use, the call apps
+    g_debug = std::getenv("MAC_AUDIO_DEBUG") != nullptr;
+    g_self = [NSMutableArray array];
     pid_t pid = getpid();
     AudioObjectID self_obj = kAudioObjectUnknown;
     if (Get(kAudioObjectSystemObject, kAudioHardwarePropertyTranslatePIDToProcessObject, &self_obj, sizeof pid, &pid) ==
             noErr &&
         self_obj != kAudioObjectUnknown)
-      [exclude addObject:@(self_obj)];
-    CATapDescription* desc = [[CATapDescription alloc] initStereoGlobalTapButExcludeProcesses:exclude];
-    // nor video calls (macOS 26: by bundle id, also ones started later): the lights follow the music, not the voices
-    // of a call that Lightsynth Camera may be showing them in
-    if (@available(macOS 26.0, *))
-      desc.bundleIDs = @[ @"us.zoom.xos", @"com.apple.FaceTime", @"com.microsoft.teams2", @"com.microsoft.teams",
-                          @"com.cisco.webexmeetingsapp", @"Cisco-Systems.Spark", @"com.hnc.Discord",
-                          @"com.tinyspeck.slackmacgap" ];
+      [g_self addObject:@(self_obj)];
+    if (g_in_use == NOTIFY_TOKEN_INVALID)
+      notify_register_dispatch(kInUse, &g_in_use, CallsQueue(), ^(int) { UpdateLeftOut(); });
+    CATapDescription* desc = [[CATapDescription alloc] initStereoGlobalTapButExcludeProcesses:LeftOut()];
     desc.name = @"Lightsynth Collection";
     desc.privateTap = YES;
     desc.muteBehavior = CATapUnmuted;
@@ -85,6 +157,7 @@ bool StartTap(Sink sink, uint32_t* rate, std::string* why) {
     if (st != noErr) {
       *why = Status("AudioHardwareCreateProcessTap", st);
       g_tap = kAudioObjectUnknown;
+      Stop();
       return false;
     }
     AudioStreamBasicDescription fmt{};
@@ -123,7 +196,6 @@ bool StartTap(Sink sink, uint32_t* rate, std::string* why) {
     }
 
     g_sink = sink;
-    g_debug = std::getenv("MAC_AUDIO_DEBUG") != nullptr;
     const bool interleaved = !(fmt.mFormatFlags & kAudioFormatFlagIsNonInterleaved);
     const bool is_float = (fmt.mFormatFlags & kAudioFormatFlagIsFloat) && fmt.mBitsPerChannel == 32;
     if (!is_float) {
@@ -135,6 +207,13 @@ bool StartTap(Sink sink, uint32_t* rate, std::string* why) {
     // The IOProc on a thread of its own: while macOS's permission prompt for this app is open, creating it waits
     // (in coreaudiod) until the user answers - on the main thread that froze the launcher with a black window.
     *rate = uint32_t(fmt.mSampleRate);
+    {
+      std::lock_guard lock(g_lock);
+      g_desc = desc;
+      g_procs_changed = ^(UInt32, const AudioObjectPropertyAddress*) { UpdateLeftOut(); };
+      AudioObjectAddPropertyListenerBlock(kAudioObjectSystemObject, &kProcs, CallsQueue(), g_procs_changed);
+    }
+    dispatch_async(CallsQueue(), ^{ UpdateLeftOut(); });   // (what changed since LeftOut above)
     std::thread([interleaved] {
     std::lock_guard lock(g_lock);
     if (g_agg == kAudioObjectUnknown) return;   // (stopped meanwhile)
@@ -183,7 +262,13 @@ bool StartTap(Sink sink, uint32_t* rate, std::string* why) {
 }
 
 void Stop() {
+  if (g_procs_changed)   // (outside the lock its block takes)
+    AudioObjectRemovePropertyListenerBlock(kAudioObjectSystemObject, &kProcs, CallsQueue(), g_procs_changed);
+  g_procs_changed = nil;
   std::lock_guard lock(g_lock);
+  if (g_in_use != NOTIFY_TOKEN_INVALID) notify_cancel(g_in_use);
+  g_in_use = NOTIFY_TOKEN_INVALID;
+  g_desc = nil;
   if (g_agg != kAudioObjectUnknown && g_proc) {
     AudioDeviceStop(g_agg, g_proc);
     AudioDeviceDestroyIOProcID(g_agg, g_proc);
