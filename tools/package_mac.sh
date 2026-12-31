@@ -116,6 +116,10 @@ xbox360dashboardxexformat, "Xbox 360 Dashboard.zip", Dashboards/Blades/dash.xex)
 VLM-2 comes with its own data; Samsung's version of 2000 is an extra (nuon.zip from
 www.nuon-dome.com/n501firmware.html, dropped there too, then chosen in VLM-2's menu).
 
+Video calls: Lightsynth Camera (built separately: tools/build_camera_mac.sh) is a camera for Zoom, FaceTime and
+other call apps that shows you in front of the running Lightshow - put it in Applications, open it, Install Camera,
+approve it in System Settings, then choose "Lightsynth Camera" in the call (with the app's own background off).
+
 Not on macOS yet: Add to Steam. Controls: as in the Windows README (pads, or the keyboard).
 The source: https://github.com/jedeyesniv-art/Lightsynth-Collection
 EOF
@@ -166,6 +170,8 @@ cat > "$APP/Contents/Info.plist" <<EOF
   <key>LSMinimumSystemVersion</key><string>14.2</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.entertainment</string>
   <key>NSHighResolutionCapable</key><true/>
+  <key>NSCameraUsageDescription</key>
+  <string>During the Lightshow, Lightsynth Camera shows you in front of it in video calls.</string>
   <key>NSAudioCaptureUsageDescription</key>
   <string>The light synths play along to whatever music your Mac is playing.</string>
 </dict>
