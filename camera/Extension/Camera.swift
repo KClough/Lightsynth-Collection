@@ -181,18 +181,27 @@ class DeviceSource: NSObject, CMIOExtensionDeviceSource {
                              endCenter: CGPoint(x: kWidth / 2, y: kHeight / 2), endRadius: CGFloat(kWidth) * 0.6,
                              options: .drawsAfterEndLocation)
     }
-    func line(_ s: String, size: CGFloat, y: CGFloat, color: NSColor) {
+    func line(_ s: String, size: CGFloat, y: CGFloat, color: NSColor, mirrored: Bool = false) {
       let a: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: size, weight: .semibold),
                                               .foregroundColor: color]
       let l = CTLineCreateWithAttributedString(NSAttributedString(string: s, attributes: a))
       let w = CTLineGetTypographicBounds(l, nil, nil, nil)
       ctx.textPosition = CGPoint(x: (CGFloat(kWidth) - CGFloat(w)) / 2, y: y)
+      ctx.saveGState()
+      if mirrored {
+        ctx.translateBy(x: CGFloat(kWidth), y: 0)
+        ctx.scaleBy(x: -1, y: 1)
+      }
       CTLineDraw(l, ctx)
+      ctx.restoreGState()
     }
     line("LIGHTSYNTH CAMERA", size: 56, y: CGFloat(kHeight) / 2 + 10,
          color: NSColor(red: 0.85, green: 0.7, blue: 1, alpha: 1))
     line("Start the Lightshow in Lightsynth Collection", size: 28, y: CGFloat(kHeight) / 2 - 50,
          color: NSColor(white: 0.75, alpha: 1))
+    // again, mirrored: Photo Booth and most call apps show you your own camera as a mirror, and a camera can't tell
+    line("Start the Lightshow in Lightsynth Collection", size: 28, y: CGFloat(kHeight) / 2 - 110,
+         color: NSColor(white: 0.55, alpha: 1), mirrored: true)
     return pb
   }
 }
