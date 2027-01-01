@@ -722,7 +722,9 @@ Edit / Write tools: Python edit scripts in shell heredocs have turned "\n" in C+
   (--hd-cpu forces it). Everything above the per-pixel work stays on the CPU (commands, previews, Between); per
   replay the CPU encodes each command as the shader takes it (Canvas::Encode: Draw's pixel ranges and numbers; keep
   Draw, Encode and the shader alike) and bins them per 16 x 16 tile (up to ~770 commands a frame, mostly small
-  lines). One dispatch: a thread per canvas pixel starts from the target's value, runs its tile's commands in order
+  lines; a line or disc only into the tiles along it, not its whole box: an M4 Pro at 1920 x 1080, 2026-12-31, a replay
+  2-3% faster on average, 10-35% in about ten effects with long slanting lines - 65, 74, 76, 150 -, for about 0.01 ms
+  more on the CPU). One dispatch: a thread per canvas pixel starts from the target's value, runs its tile's commands in order
   and stores once - commands read the previous frame anywhere but the target only at their own pixel, so no hazards
   and each command still rounds as the CPU's. Canvases = storage buffers of four half floats a pixel (uint2,
   f16tof32 / f32tof16; RGBA storage textures aren't read-write everywhere): 0-2 frames, 3 the preview. The maths
