@@ -942,4 +942,31 @@ void HdRenderer::Rgba(uint8_t* out, int pitch) {
   });
 }
 
+void HdRenderer::Small(uint8_t* px, int stride) {
+  if (!w_) return;
+  std::vector<HdPx> down;
+  if (gpu_) gpu_->Download(shown_, down);
+  const HdPx* f = gpu_ ? down.data() : fb_[shown_].data();
+  const float sx = (right_ - left_) / float(w_), sy = (float(view_h_) - 0.5f - kViewT) / float(h_);
+  auto span = [](int i, float from, float step, int n, int& a, int& b) {  // the canvas's pixels over view pixel i
+    a = std::clamp(int(std::lround((float(i) - 0.5f - from) / step)), 0, n - 1);
+    b = std::clamp(int(std::lround((float(i) + 0.5f - from) / step)), a + 1, n);
+  };
+  for (int y = 0; y < view_h_; ++y) {
+    int y0, y1;
+    span(y, kViewT, sy, h_, y0, y1);
+    for (int x = 0; x < view_w_; ++x) {
+      int x0, x1;
+      span(x, left_, sx, w_, x0, x1);
+      float sum[3] = {};
+      for (int j = y0; j < y1; ++j)
+        for (int i = x0; i < x1; ++i)
+          for (int k = 0; k < 3; ++k) sum[k] += f[size_t(j) * w_ + i].c[k];
+      uint8_t* o = px + (size_t(y) * stride + x) * 4;
+      const float per = 1.f / (64.f * float((y1 - y0) * (x1 - x0)));
+      for (int k = 0; k < 3; ++k) o[k] = uint8_t(Clamp(sum[k] * per + (k ? 128.f : 0.f), 0.f, 255.f) + 0.5f);
+    }
+  }
+}
+
 }  // namespace vlm2
